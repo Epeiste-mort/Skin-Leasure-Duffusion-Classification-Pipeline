@@ -3,6 +3,7 @@ import pandas as pd
 from PIL import Image
 from airflow_utils.func import transform, augment, to_pil
 import numpy as np
+import matplotlib.pyplot as plt
 
 class ISIC():
     def __init__(self):
@@ -28,10 +29,38 @@ class ISIC():
 
         self.MAX_VALUE = len(max(max(self.DATA_VOCAB_TRAIN.values(), key=lambda x: len(x)), max(self.DATA_VOCAB_TEST.values(), key=lambda x: len(x))))
 
-    def run(self, df_size: int):
-        return self.__preproc(df_size)
+        self.if_plot = False
+
+    def run(self, df_size: int, plot_distr: bool = False):
+        if plot_distr:
+            self.if_plot = True
+        else:
+            pass
+
+        return self.__preproc(df_size, plot_distr)
     
-    def __preproc(self, df_size: int):
+    @staticmethod
+    def __plot_distr(train_df, test_df, size, if_augmented: bool = False):
+        fig, axes = plt.subplots(1, 2, figsize=(14, 5))
+
+        train_df['dx'].value_counts().plot(kind='bar', ax=axes[0], color='skyblue')
+        axes[0].set_title(f'Распределение классов в датасете ISIC до аугментации (sample={len(train_df)})') if if_augmented == False else axes[0].set_title(f'Распределение классов в датасете ISIC после аугментации (sample={len(train_df)})')
+
+        test_df['dx'].value_counts().plot(kind='bar', ax=axes[1], color='lightcoral')
+        axes[1].set_title(f'Распределение классов в датасете ISIC до аугментации (sample={len(test_df)})') if if_augmented == False else axes[1].set_title(f'Распределение классов в датасете ISIC после аугментации (sample={len(test_df)})')
+
+        for ax in axes:
+            for c in ax.containers:
+                ax.bar_label(c, fmt='%d', padding=3)
+
+        plt.tight_layout()
+
+        if if_augmented:
+            plt.savefig(f"aug-isic_plot{size}.png")
+        else:
+            plt.savefig(f"orig-isic_plot{size}.png")
+
+    def __preproc(self, df_size: int, plot_distr: bool = False):
         test_df, train_df = self.__splitting()
 
         for key, value in self.DATA_VOCAB_TRAIN.items():
@@ -47,13 +76,6 @@ class ISIC():
         train_df = train_df.melt(var_name="label", value_name="image_path").dropna()
         test_df = test_df.melt(var_name="label", value_name="image_path").dropna()
 
-        # для случайного сэмплирования 
-        train_copy_orig = train_df.copy()
-        test_copy_orig = test_df.copy()   
-
-        test_df["image_path"] = test_df["image_path"].apply(lambda x: transform(Image.open(x)))
-        train_df["image_path"] = train_df["image_path"].apply(lambda x: transform(Image.open(x)))
-
         test_df.rename(columns={"image_path":"y", "label":"dx"}, inplace=True)
         train_df.rename(columns={"image_path":"y", "label":"dx"}, inplace=True)
 
@@ -61,12 +83,37 @@ class ISIC():
             test_df, train_df = self.__splitting(train_df=train_df, test_df=test_df, 
                                                 df_size=df_size, data_cut=True)
 
-        test_df = pd.get_dummies(test_df, columns=["dx"], dtype=int)
-        train_df = pd.get_dummies(train_df, columns=["dx"], dtype=int)
+        if self.if_plot:
+            ISIC.__plot_distr(
+                train_df=train_df,
+                test_df=test_df,
+                size=df_size
+            )
+        else:
+            pass
+
+        test_df["y"] = test_df["y"].apply(lambda x: transform(Image.open(x)))
+        train_df["y"] = train_df["y"].apply(lambda x: transform(Image.open(x)))
 
         aug_df = ISIC.__augment(train_df)
 
+        if self.if_plot:
+            ISIC.__plot_distr(
+                train_df=pd.concat([aug_df, train_df]),
+                test_df=test_df,
+                size=df_size,
+                if_augmented = True
+            )
+        else:
+            pass
+
+        test_df = pd.get_dummies(test_df, columns=["dx"], dtype=int)
+        train_df = pd.get_dummies(train_df, columns=["dx"], dtype=int)
+        aug_df = pd.get_dummies(aug_df, columns=["dx"], dtype=int)
+
         train_df = pd.concat([aug_df, train_df])
+
+        print("Preprocessing finished succesfully...")
 
         return train_df, test_df
 
@@ -101,16 +148,18 @@ class ISIC():
     def __augment(df_proc: pd.DataFrame):
         np.random.seed(54)
 
-        sampler_adv = lambda class_name, target_num: df_proc[df_proc["label"] == class_name].sample(n=(target_num - df_proc["label"].value_counts().loc[class_name]), replace=True).index
+        sampler_adv = lambda class_name, target_num: df_proc[df_proc["dx"] == class_name].sample(n=(target_num - df_proc["dx"].value_counts().loc[class_name]), replace=True).index
 
-        scc_extended = sampler_adv("scc", 200)
-        akiec_extended = sampler_adv("akiec", np.random.randint(low=200, high=250))
-        vasc_extended = sampler_adv("vasc", 200)
-        df_extended = sampler_adv("df", np.random.randint(low=200, high=250))
+        scc_val = (np.abs(df_proc["dx"].value_counts().loc["nv"] - (df_proc["dx"].value_counts().loc["nv"] % 10))).T
+
+        scc_extended = sampler_adv("scc", scc_val)
+        akiec_extended = sampler_adv("akiec", np.random.randint(low=round(scc_val // 2.5), high=round(scc_val // 2)))
+        vasc_extended = sampler_adv("vasc", scc_val)
+        df_extended = sampler_adv("df", np.random.randint(low=round(scc_val // 2.5), high=round(scc_val // 2)))
 
         total_extended = np.concatenate([scc_extended, akiec_extended, vasc_extended, df_extended])
         
         extra_targ = df_proc.loc[total_extended].copy().reset_index(drop=True) # исключаем случаи записи Series вместо единичных tensor-объектов (проблема дублирования)
-        extra_targ["y"] = extra_targ["y"].apply(lambda x: augment(x))
+        extra_targ["y"] = extra_targ["y"].apply(lambda x: augment(to_pil(x)))
 
         return extra_targ
