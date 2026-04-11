@@ -4,3 +4,8 @@ __pycache__
 *.png
 compressed
 tmp.py
+.env
+server_files
+tmp.ipynb
+tmp
+lightning_logs

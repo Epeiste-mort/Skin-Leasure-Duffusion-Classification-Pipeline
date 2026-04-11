@@ -8,12 +8,12 @@ augment = T.Compose([
         scale=(0.9, 1.1),
         shear=10
     ),
-    T.Resize((512, 512)),
+    T.Resize((224, 224)),
     T.ToTensor()
 ])
 
 transform = T.Compose([
-    T.Resize((512, 512)),
+    T.Resize((224, 224)),
     T.ToTensor()
 ])
 
