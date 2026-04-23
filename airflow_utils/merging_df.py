@@ -2,12 +2,16 @@ import torch
 import pandas as pd
 import os
 import matplotlib.pyplot as plt
+from sklearn.model_selection import train_test_split
 
 class Merger():
     def __init__(self):
         self.DATASETS_PATH = os.path.join(os.getcwd(), "compressed")
+        self.CLASSES = ["dx_akiec", "dx_bcc", "dx_mel", "dx_scc", "dx_sk", "dx_pbk", "dx_nv", "dx_vasc", "dx_df", "dx_bkl"]
         self.df_dict = {"isic_train": None, "isic_test": None, "ham_train": None, "ham_test": None, "pad_train": None, "pad_test": None}
-    
+
+        self.ref_columns = None
+        
     def __load_datasets(self):
         data = os.listdir(self.DATASETS_PATH)
         
@@ -55,24 +59,20 @@ class Merger():
         
         return merged_test, merged_train  
 
-    def __plot_distr(self, train_data, test_data):
+    def __plot_distr(self, train_data, test_data, prefix: str = "train_test"):
         OUTPUT_DIR = os.path.join(os.getcwd(), "tmp", "merged")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
-        ALL_COLUMNS = set(["dx_akiec", "dx_bcc", "dx_bkl", "dx_df", "dx_mel", "dx_nv", "dx_vasc", "dx_scc", "dx_sk", "dx_pbk"])
-        reference_col = set(train_data.columns)
         
         fig, axes = plt.subplots(1, 2, figsize=(15, 5))
-                
-        mutual_col = ALL_COLUMNS.intersection(reference_col)
         
-        train_data = train_data[list(mutual_col)]
-        test_data = test_data[list(mutual_col)]
-        
+        train_data = train_data[list(self.ref_columns)]
+        test_data = test_data[list(self.ref_columns)]
+
         train_data = train_data.sum()
         test_data = test_data.sum()
         
         ax0 = train_data.sort_values().plot(kind='bar', ax=axes[0], title='Train Data Distribution')
-        ax1 = test_data.sort_values().plot(kind='bar', ax=axes[1], title='Test Data Distribution')
+        ax1 = test_data.sort_values().plot(kind='bar', ax=axes[1], title=f'{prefix.split("_")[0].capitalize()} Data Distribution')
         
         for container in ax0.containers:
             ax0.bar_label(container) 
@@ -81,12 +81,19 @@ class Merger():
             ax1.bar_label(container) 
 
         plt.tight_layout()
-        plt.savefig(os.path.join(OUTPUT_DIR, "distribution.png"))
+        plt.savefig(os.path.join(OUTPUT_DIR, f"{prefix}__distribution.png"))
         plt.close()
+        
+        return train_data.sort_values().iloc[:3]
+    
+    def delete(self):
+        for dataset_meta in self.df_dict.values():
+            os.remove(dataset_meta[1])
+            print(f"Dataset {dataset_meta[1]} deleted successfully...")
 
     def run(self):
         self.__load_datasets()
-        
+    
         test_tmp = []
         train_tmp = []
         
@@ -123,14 +130,24 @@ class Merger():
         print("Datasets preprocessed successfully. Preparing to merge...")
         
         merged_test, merged_train = self.__merge_datasets([*test_tmp], [*train_tmp])
-        self.__plot_distr(merged_train, merged_test)
+        
+        self.ref_columns = list(set(self.CLASSES).intersection(set(merged_train.columns)))
+        
+        train_size = int(0.8 * len(merged_train))
+        val_size = len(merged_train) - train_size
+        
+        stratify_labels = merged_train[self.ref_columns].idxmax(axis=1)
+        merged_train, merged_val = train_test_split(merged_train, test_size=val_size, random_state=42, stratify=stratify_labels)
+        
+        rare_classes = self.__plot_distr(merged_train, merged_test)
+        self.__plot_distr(merged_train, merged_val, "train_val")
+        
+        print(f"Top 3 rare classes detected: \n{rare_classes}", end="\n")
         
         torch.save(merged_test, os.path.join(self.DATASETS_PATH, "merged_test.pt"))
         torch.save(merged_train, os.path.join(self.DATASETS_PATH, "merged_train.pt"))  
+        torch.save(merged_val, os.path.join(self.DATASETS_PATH, "merged_val.pt"))
         
-        print(f"Merged train set size: {len(merged_train)}; Merged test set size: {len(merged_test)} saved in compressed/.")
-    
-    def delete(self):
-        for dataset_meta in self.df_dict.values():
-            os.remove(dataset_meta[1])
-            print(f"Dataset {dataset_meta[1]} deleted successfully...")
+        print(f"Merged train set size: {len(merged_train)}; Merged test set size: {len(merged_test)}; Merged val set size: {len(merged_val)} saved in compressed/.")
+
+        return rare_classes.index.tolist()

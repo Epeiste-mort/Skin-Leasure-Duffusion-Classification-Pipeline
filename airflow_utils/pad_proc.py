@@ -6,7 +6,7 @@ from sklearn.model_selection import train_test_split
 import os
 import numpy as np
 from PIL import Image
-from airflow_utils.func import transform, augment, to_pil
+from airflow_utils.func import transform
 import matplotlib.pyplot as plt
 import seaborn as sns
 
@@ -53,15 +53,14 @@ class PAD_UFES():
         self.COMPRESSED_DIR = os.path.join(os.getcwd(), "compressed")
 
         self.if_plot = False
-        self.augment = False
         
         self.metadata = pd.read_csv(os.path.join(DATASET_PATH, "metadata.csv"))
 
-    def run(self, df_size: int, plot_distr: bool = False, augment_data: bool = False):
+    def run(self, df_size: int, plot_distr: bool):
         df_size = int(df_size)
         
-        if len(self.metadata) < df_size or df_size < 500:
-            raise ValueError(f"df_size must be between 500 and {len(self.metadata)}")
+        if len(self.metadata) < df_size:
+            raise ValueError(f"df_size должен быть меньше чем {len(self.metadata)}")
         else:
             self.metadata = (
                 self.metadata
@@ -71,13 +70,10 @@ class PAD_UFES():
             
         if plot_distr:
             self.if_plot = True
-        
-        if augment_data:
-            self.augment = True
 
         return self.__preproc()
 
-    def __plot_distr(self, data, idx_aug = None, filename: str = "pad_distribution.png"):
+    def __plot_distr(self, data, filename: str = "pad_distribution.png"):
         plt.figure(figsize=(10, 5))
         
         OUTPUT_DIR = os.path.join(os.getcwd(), "tmp", "pad_plots")
@@ -85,22 +81,12 @@ class PAD_UFES():
         
         fig, axes = plt.subplots(1, 1)
         
-        plot_data1 = data["diagnostic"].value_counts().to_frame("count").reset_index()
-        plot_data1.columns = ["diagnostic", "count"]
-        ax1 = sns.barplot(data=plot_data1, x="diagnostic", y="count", label="Original", ax=axes, zorder=2)
+        plot_data = data["diagnostic"].value_counts().to_frame("count").reset_index()
+        plot_data.columns = ["diagnostic", "count"]
+        ax = sns.barplot(data=plot_data, x="diagnostic", y="count", label="Original", ax=axes, zorder=2)
         
-        if idx_aug is not None:
-            plot_data2 = pd.concat([data, data.loc[idx_aug]], ignore_index=True) # и объединяем с расширенным
-            plot_data2 = plot_data2["diagnostic"].value_counts().to_frame("count").reset_index()
-            plot_data2.columns = ["diagnostic", "count"]
-            
-            ax2 = sns.barplot(data=plot_data2, x="diagnostic", y="count", label="Augmented", ax=axes, zorder=1)
-
-            for container in ax2.containers:
-                ax2.bar_label(container)
-        else:
-            for container in ax1.containers:
-                ax1.bar_label(container)
+        for container in ax.containers:
+            ax.bar_label(container)
         
         plt.tight_layout()
         plt.legend(title="Обозначения", fontsize=10)
@@ -139,25 +125,17 @@ class PAD_UFES():
             df=X_data
         )
         
-        aug_train_df, _ = self.__augment(y_data=train_df["y"], X_data=train_df.drop(columns=["y"])) if self.augment else (pd.DataFrame(), None)
-        aug_test_df, _ = self.__augment(y_data=test_df["y"], X_data=test_df.drop(columns=["y"])) if self.augment else (pd.DataFrame(), None)
-        
         train_df_copy = train_df.copy()
         test_df_copy = test_df.copy()
-        
-        train_df = pd.concat([train_df, aug_train_df])
-        test_df = pd.concat([test_df, aug_test_df])
 
         self.__plot_distr(
             data=preproc_df_copy.loc[train_df_copy.index],
-            filename="pad_train_distribution.png",
-            idx_aug = aug_train_df.index if self.augment else None
+            filename="pad_train_distribution.png"
         ) if self.if_plot == True else ...
 
         self.__plot_distr(
             data=preproc_df_copy.loc[test_df_copy.index],
-            filename="pad_test_distribution.png",
-            idx_aug = aug_test_df.index if self.augment else None
+            filename="pad_test_distribution.png"
         ) if self.if_plot == True else ...
 
         self.__save_data(train_df, test_df)
@@ -182,42 +160,3 @@ class PAD_UFES():
         )
 
         return train_df, test_df
-
-    def __augment(self, y_data: pd.DataFrame, X_data: pd.DataFrame):
-        np.random.seed(54)
-        
-        data_to_sample_from = self.metadata.loc[X_data.index, "diagnostic"]
-        
-        def sampler_adv(class_name, target_num):
-            mask = data_to_sample_from == class_name
-            indices = mask[mask].index.to_numpy()
-            current_count = len(indices)
-            n_to_sample = abs(int(target_num) - current_count)
-            
-            if n_to_sample == 0:
-                return np.array([], dtype=int)
-            return np.random.choice(indices, size=n_to_sample, replace=True)
-        
-        # sampler_adv = (
-        #     lambda class_name, target_num: data_to_sample_from[data_to_sample_from == class_name]
-        #     .sample(
-        #         n=(abs(target_num - data_to_sample_from.value_counts().loc[class_name])), 
-        #         replace=True
-        #         ).index)
-
-        scc_val = (np.abs(data_to_sample_from.value_counts().loc["NEV"] - (data_to_sample_from.value_counts().loc["NEV"] % 10))).T        
-
-        scc_extended = sampler_adv("SCC", np.random.randint(round(scc_val // 2)))
-        mv_extended = sampler_adv("NEV", np.random.randint(round(scc_val // 2)))
-        bkl_extended = sampler_adv("SEK", np.random.randint(round(scc_val // 2)))
-        mel_extended = sampler_adv("MEL", scc_val)
-
-        total_extended = np.concatenate([scc_extended, mv_extended, bkl_extended, mel_extended])
-        
-        extra_targ = y_data.loc[total_extended]
-        extra_targ = extra_targ.apply(lambda x: augment(to_pil(x)))
-
-        extra_df = X_data.loc[total_extended]
-        extra_df["y"] = extra_targ
-        
-        return extra_df, total_extended

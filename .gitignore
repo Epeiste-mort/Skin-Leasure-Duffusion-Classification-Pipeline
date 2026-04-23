@@ -8,4 +8,6 @@ tmp.py
 server_files
 tmp.ipynb
 tmp
-lightning_logs
+lightning_logs-exp_1
+lightning_logs-exp_2
+lightning_logs-exp_3

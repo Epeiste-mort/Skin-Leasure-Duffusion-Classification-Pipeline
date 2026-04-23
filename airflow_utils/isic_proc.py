@@ -4,7 +4,7 @@ load_dotenv()
 import os
 import pandas as pd
 from PIL import Image
-from airflow_utils.func import transform, augment, to_pil
+from airflow_utils.func import transform
 import numpy as np
 
 import matplotlib
@@ -43,21 +43,17 @@ class ISIC():
 
         self.MAX_VALUE = len(max(max(self.DATA_VOCAB_TRAIN.values(), key=lambda x: len(x)), max(self.DATA_VOCAB_TEST.values(), key=lambda x: len(x))))
 
-        self.if_augment = False
         self.if_plot = False
 
-    def run(self, df_size: int, plot_distr: bool = False, augment_data: bool = False):
+    def run(self, df_size: int, plot_distr: bool):
         df_size = int(df_size)
 
         if plot_distr:
             self.if_plot = True
-            
-        if augment_data:
-            self.if_augment = True
 
         return self.__preproc(df_size)
     
-    def __plot_distr(self, data, idx_aug = None, filename: str = "isic_distribution.png"):
+    def __plot_distr(self, data, filename: str = "isic_distribution.png"):
         plt.figure(figsize=(10, 5))
         
         OUTPUT_DIR = os.path.join(os.getcwd(), "tmp", "isic_plots")
@@ -65,20 +61,11 @@ class ISIC():
         
         fig, axes = plt.subplots(1, 1)
         
-        plot_data1 = data["dx"].value_counts().reset_index(name='count')
-        ax1 = sns.barplot(data=plot_data1, x="dx", y="count", label="Original", ax=axes, zorder=2)
+        plot_data = data["dx"].value_counts().reset_index(name='count')
+        ax = sns.barplot(data=plot_data, x="dx", y="count", label="Original", ax=axes, zorder=2)
         
-        if idx_aug is not None:
-            plot_data2 = pd.concat([data, data.loc[idx_aug]]) # и объединяем с расширенным
-            plot_data2 = plot_data2["dx"].value_counts().reset_index(name='count') 
-
-            ax2 = sns.barplot(data=plot_data2, x="dx", y="count", label="Augmented", ax=axes, zorder=1)
-
-            for container in ax2.containers:
-                ax2.bar_label(container)
-        else:
-            for container in ax1.containers:
-                ax1.bar_label(container)
+        for container in ax.containers:
+            ax.bar_label(container)
         
         plt.tight_layout()
         plt.legend(title="Обозначения", fontsize=10)
@@ -106,9 +93,11 @@ class ISIC():
         test_df.rename(columns={"image_path":"y", "label":"dx"}, inplace=True)
         train_df.rename(columns={"image_path":"y", "label":"dx"}, inplace=True)
         
-        if df_size != len(train_df) + len(test_df) and df_size > 0 and df_size < len(train_df) + len(test_df):
+        if df_size < len(train_df) + len(test_df):
             test_df, train_df = self.__splitting(train_df=train_df, test_df=test_df, 
                                                 df_size=df_size, data_cut=True)
+        else:
+            raise ValueError(f"df_size must be less then {len(train_df) + len(test_df)}")
 
         self.train_df = train_df
         self.test_df = test_df
@@ -116,12 +105,9 @@ class ISIC():
         test_df["y"] = test_df["y"].apply(lambda x: transform(Image.open(x)))
         train_df["y"] = train_df["y"].apply(lambda x: transform(Image.open(x)))
 
-        aug_df, idx_aug = ISIC.__augment(train_df) if self.if_augment else (pd.DataFrame(), None)
-
         self.__plot_distr(
             data=self.train_df,
-            filename="isic_train_distribution.png",
-            idx_aug = idx_aug if self.if_augment else None
+            filename="isic_train_distribution.png"
         ) if self.if_plot == True else ...
         
         self.__plot_distr(
@@ -131,11 +117,7 @@ class ISIC():
         
         test_df = pd.get_dummies(test_df, columns=["dx"], dtype=int)
         train_df = pd.get_dummies(train_df, columns=["dx"], dtype=int)
-        aug_df = pd.get_dummies(aug_df, columns=["dx"], dtype=int)
         
-        train_df = pd.concat([aug_df, train_df])
-        train_df.fillna(0, inplace=True) # заполняем нулями пропуски в новых признаках после one-hot-encoding (после аугментации была выборка только по 4 классам, а не по всем 9)
-
         self.__save_data(train_df, test_df)
 
         print("Preprocessing ISIC finished succesfully...")
@@ -172,23 +154,3 @@ class ISIC():
             )
 
         return test_df, train_df
-
-    @staticmethod
-    def __augment(df_proc: pd.DataFrame):
-        np.random.seed(54)
-
-        sampler_adv = lambda class_name, target_num: df_proc[df_proc["dx"] == class_name].sample(n=np.abs(target_num - df_proc["dx"].value_counts().loc[class_name]), replace=True).index
-
-        scc_val = (np.abs(df_proc["dx"].value_counts().loc["nv"] - (df_proc["dx"].value_counts().loc["nv"] % 10))).T
-
-        scc_extended = sampler_adv("scc", scc_val)
-        akiec_extended = sampler_adv("akiec", np.random.randint(round(scc_val // 2)))
-        vasc_extended = sampler_adv("vasc", scc_val)
-        df_extended = sampler_adv("df", np.random.randint(round(scc_val // 2)))
-
-        total_extended = np.concatenate([scc_extended, akiec_extended, vasc_extended, df_extended])
-        
-        extra_targ = df_proc.loc[total_extended].copy().reset_index(drop=True) # исключаем случаи записи Series вместо единичных tensor-объектов (проблема дублирования)
-        extra_targ["y"] = extra_targ["y"].apply(lambda x: augment(to_pil(x)))
-
-        return extra_targ, total_extended
