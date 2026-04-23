@@ -1,20 +1,8 @@
-from dotenv import load_dotenv
-load_dotenv()
-
-import pandas as pd
-from sklearn.model_selection import train_test_split
-import os
-import numpy as np
-from PIL import Image
+from imports import *
 from airflow_utils.func import transform
-import matplotlib.pyplot as plt
-import seaborn as sns
 
-import matplotlib
+load_dotenv()
 matplotlib.use("Agg")
-
-import torch
-from pathlib import Path
 
 class PAD_UFES():
     def __init__(self):

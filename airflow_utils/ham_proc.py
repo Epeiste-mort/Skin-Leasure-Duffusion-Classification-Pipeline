@@ -1,19 +1,8 @@
-from dotenv import load_dotenv
-load_dotenv()
-
-import pandas as pd
-import os
-import numpy as np
-from PIL import Image
+from imports import *
 from airflow_utils.func import transform, augment, to_pil
-import seaborn as sns
 
-import matplotlib
+load_dotenv()
 matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
-import torch
-from pathlib import Path
 
 class HAM():
     def __init__(self):
@@ -123,7 +112,6 @@ class HAM():
         print("Preprocessing HAM finished succesfully...")
               
     def __splitting(self, idx_delete, final_df: pd.DataFrame, proc_metadata):
-        from sklearn.model_selection import train_test_split
         
         dx_data = proc_metadata["dx"] # получаем вначале для df_encoded
 

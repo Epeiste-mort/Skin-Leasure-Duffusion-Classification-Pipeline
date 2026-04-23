@@ -1,12 +1,4 @@
-import json
-from datetime import datetime
-from pathlib import Path
-import os
-
-from airflow import DAG
-from airflow.providers.standard.operators.python import PythonOperator, ShortCircuitOperator
-from airflow.models.param import Param
-from airflow.utils.trigger_rule import TriggerRule
+from imports import *
 
 PROJECT_DIR = Path("/home/user/projects/CW-Pipeline")
 os.chdir(PROJECT_DIR)

@@ -1,19 +1,8 @@
-from dotenv import load_dotenv
-load_dotenv()
-
-import os
-import pandas as pd
-from PIL import Image
+from imports import *
 from airflow_utils.func import transform
-import numpy as np
 
-import matplotlib
+load_dotenv()
 matplotlib.use("Agg")
-
-import matplotlib.pyplot as plt
-import torch
-from pathlib import Path
-import seaborn as sns
 
 class ISIC():
     def __init__(self):
@@ -129,7 +118,6 @@ class ISIC():
         print(f"ISIC train set size: {len(train_df)}, ISIC test set size: {len(test_df)} saved in compressed/.")
 
     def __splitting(self, train_df: pd.DataFrame = None, test_df: pd.DataFrame = None, df_size = None, data_cut: bool = False):
-        from sklearn.model_selection import train_test_split
 
         if data_cut:
             merged_df = pd.concat([train_df, test_df])

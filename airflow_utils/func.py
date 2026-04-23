@@ -1,4 +1,4 @@
-from torchvision import transforms as T
+from imports import T
 
 augment = T.Compose([
     T.RandomHorizontalFlip(),
