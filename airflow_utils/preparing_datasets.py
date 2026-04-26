@@ -1,5 +1,5 @@
 from imports import *
-from training_metadata.config import config_data, num_targets, num_others
+from training_metadata.config import StaticCFG, num_targets, num_others
 from airflow_utils.func import to_pil
 
 class SLesionDataset(Dataset):
@@ -16,15 +16,15 @@ class SLesionDataset(Dataset):
         self.pipeline_type = pipeline_type
         self.data_path = data_path
         self.target_class = target_class
-        self.features = features
         
         self.data = torch.load(data_path, map_location=torch.device("cuda"), weights_only=False)
+        self.features = self.data.columns.intersection(ast.literal_eval(features)).tolist()
         
         if bypass_others:
-            self.data = self.data.loc[:, ~self.data.columns.isin(config_data.OTHERS)]
+            self.data = self.data.loc[:, ~self.data.columns.isin(StaticCFG.OTHERS)]
         
         if classes_filter and pipeline_type == "IMAGE_CLASS":
-            self._filtering_classes(features, target_class)
+            self._filtering_classes(self.features, target_class)
       
     def _filtering_classes(self, classes, target):
         
@@ -87,7 +87,7 @@ def collate_fn(batch):
     return X_data, y_data
 
 class DatasetSettings():
-    def __init__(self, features: list, target_class: str,pipeline_type: str):
+    def __init__(self, features: list, target_class: str, pipeline_type: str):
         self.features = features
         self.target_class = target_class
         self.pipeline_type = pipeline_type
@@ -120,7 +120,7 @@ class DatasetSettings():
                 "val": val_dataset,
                 "test": test_dataset
             },
-            "compressed/datasets.pt"
+            f"compressed/datasets.pt"
         )
         
         print("Datasets saved successfully.")

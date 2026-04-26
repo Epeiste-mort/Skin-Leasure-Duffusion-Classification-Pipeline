@@ -1,6 +1,6 @@
 from imports import *
-from training_metadata.config import hyperparms, config_data
-from preparing_datasets import SLesionDataset, collate_fn
+from training_metadata.config import StaticCFG, return_params_template
+from airflow_utils.preparing_datasets import SLesionDataset, collate_fn
 
 PROJECT_DIR = Path("/home/user/projects/CW-pipeline")
 os.chdir(PROJECT_DIR)
@@ -9,31 +9,31 @@ print("Current dag directory: " + os.getcwd())
 
 class Tasks:
     def _save_hyperparms(params: dict):
+        params = ast.literal_eval(params)
+        
         items = params.items()
         for _, value in items:
             value: dict
             model_name = value.get("model_name")
-            path = f"training_metadata/hyperparams_{model_name}.json"
+            path = f"training_metadata/hyperparams/hyperparams_{model_name}.json"
             with open(path, 'w') as f:
                 json.dump(value, f, indent=4)
 
-    def _prepare_datasets(**kwargs)
-            from preparing_datasets import DatasetSettings
-            params = ... # тут мы читаем параметры 
-            updated_params = DatasetSettings(features, target_class, pipeline_type, params).setup()
-            model_name = parm_value.get("model_name")
-            ti = kwargs["ti"]
-
+    def _prepare_datasets(features, target_class, pipeline_type):
+            from airflow_utils.preparing_datasets import DatasetSettings
+            
+            DatasetSettings(features, target_class, pipeline_type).setup()
+                
 dag = DAG(
     dag_id="Learning_Pipeline",
     start_date=datetime(2024, 1, 1),
     schedule=None,
     catchup=False,
     params={
-        "hyperparams": Param({"model_1":hyperparms}, type="object", title="Setting model parms"),
+        "hyperparams": Param({f"model_{num+1}":params for num, params in enumerate(return_params_template())}, type="object", title="Setting model parms"),
         "target_class": Param("dx_df", type="string", title="Target class"),
-        "pipeline_type": Param("IMAGE_GEN", type="string", title="Pipeline type"),
-        "features": Param(config_data.CLASSES, type="array", title="Training features"),
+        "pipeline_type": Param("IMAGE_CLASS", type="string", title="Pipeline type"),
+        "features": Param(StaticCFG.CLASSES, type="array", title="Training features"),
     },
 )
 
@@ -57,15 +57,15 @@ PrepareDatasets = PythonOperator(
     }
 )
 
-TrainResnet50 = PythonOperator(
-    task_id="train_resnet50",
-    python_callable=lambda: ...
-    dag=dag
-)
+# TrainResnet50 = PythonOperator(
+#     task_id="train_resnet50",
+#     python_callable=lambda: ...
+#     dag=dag
+# )
 
 # _________________________________________________________________________________ #
 
-SaveHyperparms >> PrepareDatasets >> [TrainResnet50]
+[SaveHyperparms, PrepareDatasets]
 
 # _________________________________________________________________________________ #
 

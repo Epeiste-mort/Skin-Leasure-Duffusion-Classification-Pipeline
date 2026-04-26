@@ -30,22 +30,36 @@ class StaticCFG:
     GPUS: int = 2
     
     DEVICE: str = "cuda" if torch.cuda.is_available() else "cpu"
+    
+    MODEL1 = None
+    MODEL2 = None
+    MODEL3 = None
+    
+    @classmethod
+    def models_load(cls):        
+        cls.MODEL1 = models.resnet50(weights=ResNet50_Weights.DEFAULT)
+        cls.MODEL2 = models.densenet201(weights=models.DenseNet201_Weights.DEFAULT)
+        cls.MODEL3 = models.efficientnet_v2_l(weights=models.EfficientNet_V2_L_Weights.DEFAULT)
         
-    MODEL1 = models.resnet50(weights=ResNet50_Weights.DEFAULT)
-    MODEL2 = models.densenet201(weights=models.DenseNet201_Weights.DEFAULT)
-    MODEL3 = models.efficientnet_v2_l(weights=models.EfficientNet_V2_L_Weights.DEFAULT)
-    
-config_data = StaticCFG()
-    
 PIPE_TYPE = ["IMAGE_GEN", "IMAGE_CLASS"]
 
 num_targets = 0
 num_others = 0
 
-hyperparms = {
-    "lr": 1e-4,
-    "epochs": 25,
-    "batch_size": 16,
-    "dropout": 0.1,
-    "model_name": "resnet50",
-}   
+def return_params_template():
+    MODELS = ["resnet50", "densenet201", "efficientnet_v2_l"]
+    hyperparams_list = []
+    
+    for model in MODELS:
+        hyperparams = {
+        "lr": 1e-4,
+        "epochs": 25,
+        "batch_size": 16,
+        "dropout": 0.1,
+        "model_name": None,
+        }  
+        
+        hyperparams["model_name"] = model
+        hyperparams_list.append(hyperparams)
+    
+    return hyperparams_list
