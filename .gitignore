@@ -3,11 +3,8 @@ datasets
 __pycache__
 *.png
 compressed
-tmp.py
 .env
 server_files
-tmp.ipynb
-tmp
-lightning_logs-exp_1
-lightning_logs-exp_2
-lightning_logs-exp_3
+tmp*
+lightning_logs*
+ubuntu_venv

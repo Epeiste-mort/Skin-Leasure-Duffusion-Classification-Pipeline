@@ -43,7 +43,7 @@ class HAM():
     def __plot_distr(self, proc_metadata, data = None, label: str = None, filename: str = "ham_distribution.png"):
         plt.figure(figsize=(10, 5))
         
-        OUTPUT_DIR = os.path.join(os.getcwd(), "tmp", "ham_plots")
+        OUTPUT_DIR = os.path.join(os.getcwd(), "plots", "ham_plots")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         
         fig, axes = plt.subplots(1, 1)

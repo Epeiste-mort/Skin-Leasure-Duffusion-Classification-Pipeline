@@ -64,7 +64,7 @@ class PAD_UFES():
     def __plot_distr(self, data, filename: str = "pad_distribution.png"):
         plt.figure(figsize=(10, 5))
         
-        OUTPUT_DIR = os.path.join(os.getcwd(), "tmp", "pad_plots")
+        OUTPUT_DIR = os.path.join(os.getcwd(), "plots", "pad_plots")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         
         fig, axes = plt.subplots(1, 1)

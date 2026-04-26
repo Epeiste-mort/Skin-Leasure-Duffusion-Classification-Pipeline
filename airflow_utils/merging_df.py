@@ -60,7 +60,7 @@ class Merger():
         return merged_test, merged_train  
 
     def __plot_distr(self, train_data, test_data, prefix: str = "train_test"):
-        OUTPUT_DIR = os.path.join(os.getcwd(), "tmp", "merged")
+        OUTPUT_DIR = os.path.join(os.getcwd(), "plots", "merged")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         
         fig, axes = plt.subplots(1, 2, figsize=(15, 5))
@@ -72,7 +72,7 @@ class Merger():
         test_data = test_data.sum()
         
         ax0 = train_data.sort_values().plot(kind='bar', ax=axes[0], title='Train Data Distribution')
-        ax1 = test_data.sort_values().plot(kind='bar', ax=axes[1], title=f'{prefix.split("_")[0].capitalize()} Data Distribution')
+        ax1 = test_data.sort_values().plot(kind='bar', ax=axes[1], title=f'{prefix.split("_")[1].capitalize()} Data Distribution')
         
         for container in ax0.containers:
             ax0.bar_label(container) 
@@ -86,7 +86,7 @@ class Merger():
         
         return train_data.sort_values().iloc[:3]
     
-    def delete(self):
+    def __delete(self):
         for dataset_meta in self.df_dict.values():
             os.remove(dataset_meta[1])
             print(f"Dataset {dataset_meta[1]} deleted successfully...")
@@ -149,5 +149,7 @@ class Merger():
         torch.save(merged_val, os.path.join(self.DATASETS_PATH, "merged_val.pt"))
         
         print(f"Merged train set size: {len(merged_train)}; Merged test set size: {len(merged_test)}; Merged val set size: {len(merged_val)} saved in compressed/.")
-
+        
+        self.__delete() # пока что пусть будет private 
+        
         return rare_classes.index.tolist()

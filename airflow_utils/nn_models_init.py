@@ -1,0 +1,166 @@
+from imports import *
+from training_metadata.config import get_optimizer, config_data
+
+class SkinClassifier(LightningModule):
+    class Head(nn.Module):
+        def __init__(self, in_features):
+            super().__init__()
+            self.avgpool = nn.AdaptiveAvgPool2d((1, 1))
+            self.fc = nn.Linear(in_features, 1)
+            
+        def forward(self, x):
+            x = self.avgpool(x)
+            x = torch.flatten(x, 1)
+            x = self.fc(x)
+            
+            return x
+    
+    def __init__(self, in_features, criterion, hyperparms, model_name="resnet50"):
+        global config_data
+        
+        super().__init__()
+        
+        self.pred_true_df = {"y_true":[], "y_pred": []}
+        
+        match model_name:
+            case "resnet50":
+                self.backbone = SkinClassifier.__removing_head(config_data.MODEL1)
+            case "densenet201":
+                self.backbone = SkinClassifier.__removing_head(config_data.MODEL2)
+            case "efficientnet_v2_l":
+                self.backbone = SkinClassifier.__removing_head(config_data.MODEL3)    
+                
+        self.head = SkinClassifier.Head(in_features=in_features)
+        
+        self.loss_fn = criterion        
+        self.hyperparms = hyperparms
+        
+        self.val_prec_metrics = {"TP": 0, "FN": 0, "FP": 0, "TN": 0}
+        self.test_prec_metrics = {"TP": 0, "FN": 0, "FP": 0, "TN": 0}
+        self.val_acc_metrics = BinaryAccuracy()
+        self.test_acc_metrics = BinaryAccuracy()
+        
+    @staticmethod
+    def __removing_head(model):
+        return nn.Sequential(*list(model.children())[:-2])
+    
+    def __precall_stats(self, y_pred, y_true):        
+        TP_targ = ((y_pred == 1) & (y_true == 1)).sum().item() # true positives для target
+        FN_targ = ((y_pred == 0) & (y_true == 1)).sum().item() # false negatives для target
+        FP_targ = ((y_pred == 1) & (y_true == 0)).sum().item() # false positives для target
+        TN_targ = ((y_pred == 0) & (y_true == 0)).sum().item() # true negatives для target
+                
+        return TP_targ, FN_targ, FP_targ, TN_targ
+    
+    def __prob_from_logits(self, logits):
+        probs = torch.sigmoid(logits) # превращаем логиты в вероятности
+        probs = (probs >= 0.5).float() # порог для классификации
+        
+        return probs 
+    
+    def base_step(self, batch, batch_idx, operation_name: str = "train"):
+        X_data, y_data = batch
+        logits = self(X_data)
+        
+        logits = logits.squeeze(1)
+        
+        loss = self.loss_fn(logits, y_data)  
+        
+        self.log(f"{operation_name}_loss", loss, on_step=True, on_epoch=True, prog_bar=True, logger=True)
+        
+        return loss, logits
+    
+    def training_step(self, batch, batch_idx):
+        loss, _ = self.base_step(batch, batch_idx, operation_name="train")
+
+        return loss
+    
+    def validation_step(self, batch, batch_idx):
+        _, y_data = batch
+        loss, logits = self.base_step(batch, batch_idx, operation_name="val")
+        
+        y_pred = self.__prob_from_logits(logits, y_data)
+
+        self.val_acc_metrics.update(y_pred.cpu(), y_data.cpu())
+        tp, fn, fp, tn = self.__precall_stats(y_pred, y_data)
+        
+        self.pred_true_df["y_true"].append(y_data.cpu().numpy())
+        self.pred_true_df["y_pred"].append(y_pred.cpu().numpy())
+        
+        self.val_acc_metrics["TP"] += tp
+        self.val_acc_metrics["FN"] += fn
+        self.val_acc_metrics["FP"] += fp
+        
+        return loss
+    
+    def test_step(self, batch, batch_idx):
+        _, y_data = batch
+        loss, logits = self.base_step(batch, batch_idx, operation_name="test")
+        
+        y_pred = self.__prob_from_logits(logits, y_data)
+        
+        self.test_acc_metrics.update(y_pred.cpu(), y_data.cpu())
+        tp, fn, fp, tn = self.__precall_stats(y_pred, y_data)
+        
+        self.test_acc_metrics["TP"] += tp
+        self.test_acc_metrics["FN"] += fn
+        self.test_acc_metrics["FP"] += fp
+                
+        return loss
+        
+    def on_validation_epoch_start(self):
+        self.val_acc_metrics["TP"] = 0
+        self.val_acc_metrics["FN"] = 0
+        self.val_acc_metrics["FP"] = 0
+        
+        self.val_acc_metrics.reset()
+
+    def on_test_epoch_start(self):
+        self.test_acc_metrics["TP"] = 0
+        self.test_acc_metrics["FN"] = 0
+        self.test_acc_metrics["FP"] = 0
+        
+        self.test_acc_metrics.reset()
+        
+    def on_validation_epoch_end(self):
+        val_recall = (self.val_acc_metrics["TP"] / (self.val_acc_metrics["TP"] + self.val_acc_metrics["FN"]) 
+                      if (self.val_acc_metrics["TP"] + self.val_acc_metrics["FN"]) > 0 else 0.0)
+        
+        val_precision = (self.val_acc_metrics["TP"] / (self.val_acc_metrics["TP"] + self.val_acc_metrics["FP"])
+                         if (self.val_acc_metrics["TP"] + self.val_acc_metrics["FP"]) > 0 else 0.0)
+        
+        val_acc = self.val_acc_metrics.compute().item()
+        
+        self.log("val_acc", val_acc, prog_bar=True, logger=True)
+        self.log("val_recall", val_recall, prog_bar=True, logger=True)
+        self.log("val_precision", val_precision, prog_bar=True, logger=True)
+    
+    def on_test_epoch_end(self):
+        test_recall = (self.test_acc_metrics["TP"] / (self.test_acc_metrics["TP"] + self.test_acc_metrics["FN"]) 
+                       if (self.test_acc_metrics["TP"] + self.test_acc_metrics["FN"]) > 0 else 0.0)
+        
+        test_precision = (self.test_acc_metrics["TP"] / (self.test_acc_metrics["TP"] + self.test_acc_metrics["FP"])
+                         if (self.test_acc_metrics["TP"] + self.test_acc_metrics["FP"]) > 0 else 0.0)
+        
+        test_acc = self.test_acc_metrics.compute().item()
+        
+        self.log("test_acc", test_acc, prog_bar=True, logger=True)
+        self.log("test_recall", test_recall, prog_bar=True, logger=True)
+        self.log("test_precision", test_precision, prog_bar=True, logger=True)
+
+    def forward(self, x):
+        features = self.backbone(x)
+        
+        return self.head(features)
+    
+    def configure_optimizers(self):
+        optimizer = get_optimizer(self, self.hyperparms["lr"])
+        
+        return optimizer
+
+    # def on_fit_end(self):
+    #     pred_true_df = pd.DataFrame(self.pred_true_df)
+    #     pred_true_df.to_csv(f"pred_true_epoch_{self.current_epoch}.csv", index=False)
+        
+    #     print("Train predictions and true labels saved to CSV...")
+    
