@@ -11,27 +11,34 @@ class Tasks:
 
     def _ham_task(df_size: int, plot_distr: bool = False):
         from airflow_utils.ham_proc import HAM # избегаем тяжелых импортов при загрузке DAG
+        
         return HAM().run(df_size=df_size, plot_distr=plot_distr)
 
     def _isic_task(df_size: int, plot_distr: bool = False):
         from airflow_utils.isic_proc import ISIC # избегаем тяжелых импортов при загрузке DAG
+        
         return ISIC().run(df_size=df_size, plot_distr=plot_distr)
 
     def _pad_task(df_size: int, plot_distr: bool = False):
         from airflow_utils.pad_proc import PAD_UFES # избегаем тяжелых импортов при загрузке DAG
+        
         return PAD_UFES().run(df_size=df_size, plot_distr=plot_distr)
 
     def _merge_task(**kwargs):
         from airflow_utils.merging_df import Merger 
+        
         rare_classes = Merger().run()
         ti = kwargs["ti"]
         ti.xcom_push(key="rare_classes", value=rare_classes)
+        
         return rare_classes
 
     def _augment_task(cycles: int, plot_distr: bool, thresholds: dict, **kwargs):
         from airflow_utils.augmenting_df import Augmentor
+        
         ti = kwargs["ti"]
         rare_classes = ti.xcom_pull(key="rare_classes", task_ids="merge_datasets")
+        
         return Augmentor().run(cycles=cycles, plot_distr=plot_distr, thresholds=thresholds, rare_classes=rare_classes) 
 
 dag = DAG(

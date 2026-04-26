@@ -41,10 +41,9 @@ class StaticCFG:
         cls.MODEL2 = models.densenet201(weights=models.DenseNet201_Weights.DEFAULT)
         cls.MODEL3 = models.efficientnet_v2_l(weights=models.EfficientNet_V2_L_Weights.DEFAULT)
         
+        print(f"Models are loaded: {cls.MODEL1.__class__.__name__}, {cls.MODEL2.__class__.__name__}, {cls.MODEL3.__class__.__name__}.")
+        
 PIPE_TYPE = ["IMAGE_GEN", "IMAGE_CLASS"]
-
-num_targets = 0
-num_others = 0
 
 def return_params_template():
     MODELS = ["resnet50", "densenet201", "efficientnet_v2_l"]

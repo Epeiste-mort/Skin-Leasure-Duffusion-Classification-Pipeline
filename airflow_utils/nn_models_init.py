@@ -1,5 +1,5 @@
 from imports import *
-from training_metadata.config import get_optimizer, config_data
+from training_metadata.config import StaticCFG, get_optimizer
 
 class SkinClassifier(LightningModule):
     class Head(nn.Module):
@@ -15,12 +15,13 @@ class SkinClassifier(LightningModule):
             
             return x
     
-    def __init__(self, in_features, criterion, hyperparms, model_name="resnet50"):
+    def __init__(self, in_features, criterion, model_name: str = "resnet50"):
         global config_data
         
         super().__init__()
         
         self.pred_true_df = {"y_true":[], "y_pred": []}
+        self.model_name = model_name
         
         match model_name:
             case "resnet50":
@@ -33,7 +34,6 @@ class SkinClassifier(LightningModule):
         self.head = SkinClassifier.Head(in_features=in_features)
         
         self.loss_fn = criterion        
-        self.hyperparms = hyperparms
         
         self.val_prec_metrics = {"TP": 0, "FN": 0, "FP": 0, "TN": 0}
         self.test_prec_metrics = {"TP": 0, "FN": 0, "FP": 0, "TN": 0}
@@ -158,9 +158,38 @@ class SkinClassifier(LightningModule):
         
         return optimizer
 
-    # def on_fit_end(self):
-    #     pred_true_df = pd.DataFrame(self.pred_true_df)
-    #     pred_true_df.to_csv(f"pred_true_epoch_{self.current_epoch}.csv", index=False)
-        
-    #     print("Train predictions and true labels saved to CSV...")
+def collate_fn(batch):
+    X_data, y_data = zip(*batch)
+    
+    X_data = torch.stack(X_data)
+    y_data = torch.stack(y_data)
+    
+    return X_data, y_data
+
+def dataloaders_define(pipeline_config, train_dataset, val_dataset, test_dataset):
+    train_dataloader = DataLoader(train_dataset, batch_size=pipeline_config["batch_size"], shuffle=True, collate_fn=collate_fn)
+    val_dataloader = DataLoader(val_dataset, batch_size=pipeline_config["batch_size"], shuffle=False, collate_fn=collate_fn)
+    test_dataloader = DataLoader(test_dataset, batch_size=pipeline_config["batch_size"], shuffle=False, collate_fn=collate_fn)
+    
+    return {"val_dataloader": val_dataloader, "test_dataloader": test_dataloader, "train_dataloader": train_dataloader}
+
+def train_test__model(model, dataloaders, hyperparms, experiment_name: str = "experiment_1", op_type: str = "train"):
+    logger = TensorBoardLogger(
+        save_dir="training_metadata/lightning_logs",
+        name=experiment_name,
+        version=model.model_name
+    )
+    
+    trainer = Trainer(
+        max_epochs=hyperparms["EPOCHS"],
+        gpus=StaticCFG.GPUS,
+        logger=logger,
+        log_every_n_steps=2,
+        enable_progress_bar=True
+    )
+    
+    if op_type == "train":
+        trainer.fit(model, dataloaders["train_dataloader"], dataloaders["val_dataloader"])
+    elif op_type == "test":
+        trainer.test(model, dataloaders["test_dataloader"])
     

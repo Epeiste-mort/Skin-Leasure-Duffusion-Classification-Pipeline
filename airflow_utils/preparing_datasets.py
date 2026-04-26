@@ -1,5 +1,5 @@
 from imports import *
-from training_metadata.config import StaticCFG, num_targets, num_others
+from training_metadata.config import StaticCFG
 from airflow_utils.func import to_pil
 
 class SLesionDataset(Dataset):
@@ -27,7 +27,6 @@ class SLesionDataset(Dataset):
             self._filtering_classes(self.features, target_class)
       
     def _filtering_classes(self, classes, target):
-        
         self.data["others"] = self.data[classes].sum(axis=1)
         self.data = self.data.loc[:, ["others", target,  "y"]] 
         
@@ -37,10 +36,11 @@ class SLesionDataset(Dataset):
         self.data = self.data[mask1 & ~mask2]
         
         if "train" in self.data_path.lower():
-            global num_targets, num_others
-            
             num_targets = self.data[target].sum().item()
             num_others = self.data["others"].sum().item()
+            
+            with open("training_metadata/data_num.json", 'w') as f:
+                json.dump({"num_targets": num_targets, "num_others": num_others}, f)
             
             print(f"num_targets: {num_targets}, num_others: {num_others}.")
            
@@ -77,14 +77,6 @@ class SLesionDataset(Dataset):
             
     def __len__(self):
         return len(self.data)
-    
-def collate_fn(batch):
-    X_data, y_data = zip(*batch)
-    
-    X_data = torch.stack(X_data)
-    y_data = torch.stack(y_data)
-    
-    return X_data, y_data
 
 class DatasetSettings():
     def __init__(self, features: list, target_class: str, pipeline_type: str):
