@@ -30,6 +30,8 @@ class SLesionDataset(Dataset):
         self.data["others"] = self.data[classes].sum(axis=1)
         self.data = self.data.loc[:, ["others", target,  "y"]] 
         
+        self.features = ["others", target]
+        
         mask1 = (self.data[target] == 1) | (self.data["others"] == 1)
         mask2 = (self.data[target] == 1) & (self.data["others"] == 1)
         
@@ -56,22 +58,16 @@ class SLesionDataset(Dataset):
             return targ
         
         if self.pipeline_type == "IMAGE_GEN":
-            y_data = self.data[self.target].iloc[idx]
-            X_data = self.data.drop(columns=self.target).iloc[idx]
-                        
-            y_data = img_shape_fix(y_data)
-            
-            X_data = torch.tensor(X_data, dtype=torch.float32) 
-            y_data = torch.tensor(y_data, dtype=torch.float32)
+            pass # пока что оставим, так как не совсем понятно, как будет устроен пайплайн для генерации изображений
             
         elif self.pipeline_type == "IMAGE_CLASS":
-            X_data = self.data[self.features].iloc[idx] # y
-            y_data = self.data.drop(columns=self.features).iloc[idx] # [0, 1]
-            
+            y_data = self.data[self.features].iloc[idx].values # [0, 1] - targets
+            X_data = self.data["y"].iloc[idx] # img - features
+                    
             X_data = img_shape_fix(X_data)
             
             X_data = torch.tensor(X_data, dtype=torch.float32) 
-            y_data = torch.tensor(y_data.values.argmax(axis=0), dtype=torch.float32)   
+            y_data = torch.tensor(y_data.argmax(axis=0), dtype=torch.float32)   
                                 
         return X_data, y_data
             

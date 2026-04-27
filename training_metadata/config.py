@@ -27,7 +27,6 @@ class StaticCFG:
         
     SEED: int = 42
     NUM_WORKERS: int = 2
-    GPUS: int = 2
     
     DEVICE: str = "cuda" if torch.cuda.is_available() else "cpu"
     

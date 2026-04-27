@@ -1,6 +1,8 @@
 from imports import *
 from training_metadata.config import StaticCFG, get_optimizer
 
+BATCH_NUM_LOG = 10
+
 class SkinClassifier(LightningModule):
     class Head(nn.Module):
         def __init__(self, in_features):
@@ -15,21 +17,20 @@ class SkinClassifier(LightningModule):
             
             return x
     
-    def __init__(self, in_features, criterion, model_name: str = "resnet50"):
-        global config_data
-        
+    def __init__(self, in_features, criterion, hyperparams, model_name: str = "resnet50"):        
         super().__init__()
         
         self.pred_true_df = {"y_true":[], "y_pred": []}
         self.model_name = model_name
+        self.hyperparams = hyperparams
         
         match model_name:
             case "resnet50":
-                self.backbone = SkinClassifier.__removing_head(config_data.MODEL1)
+                self.backbone = SkinClassifier.__removing_head(StaticCFG.MODEL1)
             case "densenet201":
-                self.backbone = SkinClassifier.__removing_head(config_data.MODEL2)
+                self.backbone = SkinClassifier.__removing_head(StaticCFG.MODEL2)
             case "efficientnet_v2_l":
-                self.backbone = SkinClassifier.__removing_head(config_data.MODEL3)    
+                self.backbone = SkinClassifier.__removing_head(StaticCFG.MODEL3)    
                 
         self.head = SkinClassifier.Head(in_features=in_features)
         
@@ -37,6 +38,7 @@ class SkinClassifier(LightningModule):
         
         self.val_prec_metrics = {"TP": 0, "FN": 0, "FP": 0, "TN": 0}
         self.test_prec_metrics = {"TP": 0, "FN": 0, "FP": 0, "TN": 0}
+        
         self.val_acc_metrics = BinaryAccuracy()
         self.test_acc_metrics = BinaryAccuracy()
         
@@ -73,13 +75,16 @@ class SkinClassifier(LightningModule):
     def training_step(self, batch, batch_idx):
         loss, _ = self.base_step(batch, batch_idx, operation_name="train")
 
+        if batch_idx % BATCH_NUM_LOG == 0:
+            print(f"[train] batch={batch_idx} train_loss={loss.item()}")
+
         return loss
     
     def validation_step(self, batch, batch_idx):
         _, y_data = batch
         loss, logits = self.base_step(batch, batch_idx, operation_name="val")
         
-        y_pred = self.__prob_from_logits(logits, y_data)
+        y_pred = self.__prob_from_logits(logits)
 
         self.val_acc_metrics.update(y_pred.cpu(), y_data.cpu())
         tp, fn, fp, tn = self.__precall_stats(y_pred, y_data)
@@ -87,66 +92,90 @@ class SkinClassifier(LightningModule):
         self.pred_true_df["y_true"].append(y_data.cpu().numpy())
         self.pred_true_df["y_pred"].append(y_pred.cpu().numpy())
         
-        self.val_acc_metrics["TP"] += tp
-        self.val_acc_metrics["FN"] += fn
-        self.val_acc_metrics["FP"] += fp
+        self.val_prec_metrics["TP"] += tp
+        self.val_prec_metrics["FN"] += fn
+        self.val_prec_metrics["FP"] += fp
+        
+        if batch_idx % BATCH_NUM_LOG == 0:
+            print(f"[val] batch={batch_idx} val_loss={loss.item()}")
         
         return loss
     
     def test_step(self, batch, batch_idx):
         _, y_data = batch
         loss, logits = self.base_step(batch, batch_idx, operation_name="test")
-        
-        y_pred = self.__prob_from_logits(logits, y_data)
+
+        y_pred = self.__prob_from_logits(logits)
         
         self.test_acc_metrics.update(y_pred.cpu(), y_data.cpu())
         tp, fn, fp, tn = self.__precall_stats(y_pred, y_data)
         
-        self.test_acc_metrics["TP"] += tp
-        self.test_acc_metrics["FN"] += fn
-        self.test_acc_metrics["FP"] += fp
+        self.test_prec_metrics["TP"] += tp
+        self.test_prec_metrics["FN"] += fn
+        self.test_prec_metrics["FP"] += fp
+        
+        if batch_idx % BATCH_NUM_LOG == 0:  
+            print(f"[test] batch={batch_idx} test_loss={loss.item()}")
                 
         return loss
-        
+    
+    def on_train_epoch_start(self):
+        print(f"__________Train Epoch №{self.current_epoch} Started__________")
+    
     def on_validation_epoch_start(self):
-        self.val_acc_metrics["TP"] = 0
-        self.val_acc_metrics["FN"] = 0
-        self.val_acc_metrics["FP"] = 0
+        print(f"__________Validation Epoch №{self.current_epoch} Started__________")
+        
+        self.val_prec_metrics["TP"] = 0
+        self.val_prec_metrics["FN"] = 0
+        self.val_prec_metrics["FP"] = 0
         
         self.val_acc_metrics.reset()
-
+        
     def on_test_epoch_start(self):
-        self.test_acc_metrics["TP"] = 0
-        self.test_acc_metrics["FN"] = 0
-        self.test_acc_metrics["FP"] = 0
+        print(f"__________Test Epoch №{self.current_epoch} Started__________")
+        
+        self.test_prec_metrics["TP"] = 0
+        self.test_prec_metrics["FN"] = 0
+        self.test_prec_metrics["FP"] = 0
         
         self.test_acc_metrics.reset()
-        
+    
+    def on_train_epoch_end(self):
+        print(f"__________Train Epoch №{self.current_epoch} Finished__________")
+    
     def on_validation_epoch_end(self):
-        val_recall = (self.val_acc_metrics["TP"] / (self.val_acc_metrics["TP"] + self.val_acc_metrics["FN"]) 
-                      if (self.val_acc_metrics["TP"] + self.val_acc_metrics["FN"]) > 0 else 0.0)
+        val_recall = (self.val_prec_metrics["TP"] / (self.val_prec_metrics["TP"] + self.val_prec_metrics["FN"]) 
+                      if (self.val_prec_metrics["TP"] + self.val_prec_metrics["FN"]) > 0 else 0.0)
         
-        val_precision = (self.val_acc_metrics["TP"] / (self.val_acc_metrics["TP"] + self.val_acc_metrics["FP"])
-                         if (self.val_acc_metrics["TP"] + self.val_acc_metrics["FP"]) > 0 else 0.0)
+        val_precision = (self.val_prec_metrics["TP"] / (self.val_prec_metrics["TP"] + self.val_prec_metrics["FP"])
+                         if (self.val_prec_metrics["TP"] + self.val_prec_metrics["FP"]) > 0 else 0.0)
         
         val_acc = self.val_acc_metrics.compute().item()
+        
+        print(f"[val] val_acc={val_acc}, val_recall={val_recall}, val_precision={val_precision}")
         
         self.log("val_acc", val_acc, prog_bar=True, logger=True)
         self.log("val_recall", val_recall, prog_bar=True, logger=True)
         self.log("val_precision", val_precision, prog_bar=True, logger=True)
+        
+        print(f"__________Validation Epoch №{self.current_epoch} Finished__________")
     
     def on_test_epoch_end(self):
-        test_recall = (self.test_acc_metrics["TP"] / (self.test_acc_metrics["TP"] + self.test_acc_metrics["FN"]) 
-                       if (self.test_acc_metrics["TP"] + self.test_acc_metrics["FN"]) > 0 else 0.0)
+        test_recall = (self.test_prec_metrics["TP"] / (self.test_prec_metrics["TP"] + self.test_prec_metrics["FN"]) 
+                       if (self.test_prec_metrics["TP"] + self.test_prec_metrics["FN"]) > 0 else 0.0)
         
-        test_precision = (self.test_acc_metrics["TP"] / (self.test_acc_metrics["TP"] + self.test_acc_metrics["FP"])
-                         if (self.test_acc_metrics["TP"] + self.test_acc_metrics["FP"]) > 0 else 0.0)
+        test_precision = (self.test_prec_metrics["TP"] / (self.test_prec_metrics["TP"] + self.test_prec_metrics["FP"])
+                         if (self.test_prec_metrics["TP"] + self.test_prec_metrics["FP"]) > 0 else 0.0)
         
         test_acc = self.test_acc_metrics.compute().item()
+        
+        print(f"[test] test_acc={test_acc}, test_recall={test_recall}, test_precision={test_precision}")
         
         self.log("test_acc", test_acc, prog_bar=True, logger=True)
         self.log("test_recall", test_recall, prog_bar=True, logger=True)
         self.log("test_precision", test_precision, prog_bar=True, logger=True)
+        
+        print(f"__________Test Epoch №{self.current_epoch} Finished__________")
 
     def forward(self, x):
         features = self.backbone(x)
@@ -154,7 +183,7 @@ class SkinClassifier(LightningModule):
         return self.head(features)
     
     def configure_optimizers(self):
-        optimizer = get_optimizer(self, self.hyperparms["lr"])
+        optimizer = get_optimizer(self, self.hyperparams["lr"])
         
         return optimizer
 
@@ -173,16 +202,15 @@ def dataloaders_define(pipeline_config, train_dataset, val_dataset, test_dataset
     
     return {"val_dataloader": val_dataloader, "test_dataloader": test_dataloader, "train_dataloader": train_dataloader}
 
-def train_test__model(model, dataloaders, hyperparms, experiment_name: str = "experiment_1", op_type: str = "train"):
+def train_test__model(model, dataloaders, hyperparams, target_class, experiment_name: str = "experiment_1", op_type: str = "train"):
     logger = TensorBoardLogger(
         save_dir="training_metadata/lightning_logs",
         name=experiment_name,
-        version=model.model_name
+        version=f"{model.model_name}__{target_class}"
     )
     
     trainer = Trainer(
-        max_epochs=hyperparms["EPOCHS"],
-        gpus=StaticCFG.GPUS,
+        max_epochs=hyperparams["epochs"],
         logger=logger,
         log_every_n_steps=2,
         enable_progress_bar=True

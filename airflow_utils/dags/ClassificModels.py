@@ -36,7 +36,7 @@ class Tasks:
         
         print(f"Hyperparameters for {model_name} are set: {hyperparams}.")
         
-        def _train_model(experiment_name):
+        def _train_model(experiment_name, target_class):
             from airflow_utils.nn_models_init import train_test__model, SkinClassifier
             nonlocal hyperparams, model_name
             
@@ -65,6 +65,7 @@ class Tasks:
             model = SkinClassifier(
                 in_features=features_num,
                 criterion=get_criterion(num_targets, num_others),
+                hyperparams=hyperparams,
                 model_name=model_name
                 ).to(StaticCFG.DEVICE)
             
@@ -73,7 +74,8 @@ class Tasks:
             train_test__model(
                 model, 
                 dataloaders, 
-                hyperparms=hyperparams, 
+                hyperparams=hyperparams, 
+                target_class=target_class,
                 experiment_name=experiment_name, 
                 op_type="train"
                 )
@@ -87,6 +89,7 @@ dag = DAG(
     start_date=datetime(2024, 1, 1),
     schedule=None,
     catchup=False,
+    max_active_runs=1,
     params={
         "hyperparams": Param({f"model_{num+1}":params for num, params in enumerate(return_params_template())}, type="object", title="Setting model parms"),
         "target_class": Param("dx_df", type="string", title="Target class"),
@@ -123,7 +126,8 @@ TrainResnet50 = PythonOperator(
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
-        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}"
+        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
     }
 )
 
