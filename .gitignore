@@ -8,3 +8,4 @@ server_files
 tmp*
 lightning_logs*
 ubuntu_venv
+training_metadata/

@@ -44,7 +44,15 @@ class SkinClassifier(LightningModule):
         
     @staticmethod
     def __removing_head(model):
-        return nn.Sequential(*list(model.children())[:-2])
+        children = list(model.children())
+        if len(children) == 2:  # densenet: [features, classifier]
+            return nn.Sequential(*children[:-1])  # оставляем только features
+        return nn.Sequential(*children[:-2])  # resnet, efficientnet: убираем avgpool и classifier
+    
+    def __count_f1(self, precision, recall):
+        if precision + recall == 0:
+            return 0.0
+        return 2 * (precision * recall) / (precision + recall)
     
     def __precall_stats(self, y_pred, y_true):        
         TP_targ = ((y_pred == 1) & (y_true == 1)).sum().item() # true positives для target
@@ -150,13 +158,16 @@ class SkinClassifier(LightningModule):
         val_precision = (self.val_prec_metrics["TP"] / (self.val_prec_metrics["TP"] + self.val_prec_metrics["FP"])
                          if (self.val_prec_metrics["TP"] + self.val_prec_metrics["FP"]) > 0 else 0.0)
         
+        val_f1 = self.__count_f1(val_precision, val_recall)
+        
         val_acc = self.val_acc_metrics.compute().item()
         
-        print(f"[val] val_acc={val_acc}, val_recall={val_recall}, val_precision={val_precision}")
+        print(f"[val] val_acc={val_acc}, val_recall={val_recall}, val_precision={val_precision}, val_f1={val_f1}")
         
         self.log("val_acc", val_acc, prog_bar=True, logger=True)
         self.log("val_recall", val_recall, prog_bar=True, logger=True)
         self.log("val_precision", val_precision, prog_bar=True, logger=True)
+        self.log("val_f1", val_f1, prog_bar=True, logger=True)  
         
         print(f"__________Validation Epoch №{self.current_epoch} Finished__________")
     
@@ -167,13 +178,16 @@ class SkinClassifier(LightningModule):
         test_precision = (self.test_prec_metrics["TP"] / (self.test_prec_metrics["TP"] + self.test_prec_metrics["FP"])
                          if (self.test_prec_metrics["TP"] + self.test_prec_metrics["FP"]) > 0 else 0.0)
         
+        test_f1 = self.__count_f1(test_precision, test_recall)
+        
         test_acc = self.test_acc_metrics.compute().item()
         
-        print(f"[test] test_acc={test_acc}, test_recall={test_recall}, test_precision={test_precision}")
+        print(f"[test] test_acc={test_acc}, test_recall={test_recall}, test_precision={test_precision}, test_f1={test_f1}")
         
         self.log("test_acc", test_acc, prog_bar=True, logger=True)
         self.log("test_recall", test_recall, prog_bar=True, logger=True)
         self.log("test_precision", test_precision, prog_bar=True, logger=True)
+        self.log("test_f1", test_f1, prog_bar=True, logger=True)    
         
         print(f"__________Test Epoch №{self.current_epoch} Finished__________")
 
@@ -203,6 +217,14 @@ def dataloaders_define(pipeline_config, train_dataset, val_dataset, test_dataset
     return {"val_dataloader": val_dataloader, "test_dataloader": test_dataloader, "train_dataloader": train_dataloader}
 
 def train_test__model(model, dataloaders, hyperparams, target_class, experiment_name: str = "experiment_1", op_type: str = "train"):
+    checkpoint_callback = ModelCheckpoint(
+        dirpath=f"training_metadata/checkpoints/{experiment_name}",
+        filename=f"{model.model_name}__{target_class}",
+        monitor="val_f1",
+        mode="max",
+        save_top_k=1,
+    ) if op_type == "train" else None
+    
     logger = TensorBoardLogger(
         save_dir="training_metadata/lightning_logs",
         name=experiment_name,
@@ -212,8 +234,9 @@ def train_test__model(model, dataloaders, hyperparams, target_class, experiment_
     trainer = Trainer(
         max_epochs=hyperparams["epochs"],
         logger=logger,
+        callbacks=[checkpoint_callback] if checkpoint_callback else [],
         log_every_n_steps=2,
-        enable_progress_bar=True
+        accelerator=StaticCFG.DEVICE
     )
     
     if op_type == "train":

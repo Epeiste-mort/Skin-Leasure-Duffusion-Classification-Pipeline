@@ -8,7 +8,7 @@ os.chdir(PROJECT_DIR)
 print("Current dag directory: " + os.getcwd())
 
 class Tasks:
-    def _save_hyperparms(params: dict):
+    def _save_hyperparams(params: dict):
         params = ast.literal_eval(params)
         
         items = params.items()
@@ -28,17 +28,19 @@ class Tasks:
             
             DatasetSettings(features, target_class, pipeline_type).setup()
     
-    def _model_define(model_name: str = "resnet50"): 
+    def _model_define(model_name: str = "resnet50", op_type: str = "train"): 
         from airflow_utils.nn_models_init import dataloaders_define
           
         with open(f"training_metadata/hyperparams/hyperparams_{model_name}.json", 'r') as f:
             hyperparams = json.load(f)
-        
-        print(f"Hyperparameters for {model_name} are set: {hyperparams}.")
-        
-        def _train_model(experiment_name, target_class):
+                
+        def _run_model(experiment_name, target_class):
             from airflow_utils.nn_models_init import train_test__model, SkinClassifier
-            nonlocal hyperparams, model_name
+            
+            if hyperparams["run_model"] == False:
+                return print(f"Model {model_name} has been passed...")
+            
+            print(f"Applying hyperparameters for {model_name}: lr={hyperparams['lr']}, epochs={hyperparams['epochs']}, batch_size={hyperparams['batch_size']}, dropout={hyperparams['dropout']}...")
             
             datasets = torch.load(f"compressed/datasets.pt", map_location=torch.device("cuda"), weights_only=False)
             print(f"Datasets for {model_name} are loaded. Proceeding to the next stage...")
@@ -56,20 +58,32 @@ class Tasks:
             
             match model_name:
                 case "resnet50":
-                    features_num = StaticCFG.MODEL1.fc.in_features
+                    features_num = StaticCFG.MODEL1.fc.in_features          # 2048
                 case "densenet201":
-                    features_num = StaticCFG.MODEL2.classifier.in_features
+                    features_num = StaticCFG.MODEL2.classifier.in_features  # 1920
                 case "efficientnet_v2_l":
-                    features_num = StaticCFG.MODEL3.classifier.in_features
+                    features_num = StaticCFG.MODEL3.classifier[-1].in_features  # 1280
             
-            model = SkinClassifier(
-                in_features=features_num,
-                criterion=get_criterion(num_targets, num_others),
-                hyperparams=hyperparams,
-                model_name=model_name
+            if op_type == "train":
+                model = SkinClassifier(
+                    in_features=features_num,
+                    criterion=get_criterion(num_targets, num_others),
+                    hyperparams=hyperparams,
+                    model_name=model_name
+                    ).to(StaticCFG.DEVICE) 
+                
+                print(f"Model {model_name} is defined and moved to device {StaticCFG.DEVICE}...")
+            else:
+                model_path = os.path.join(f"/home/user/projects/CW-pipeline/training_metadata/checkpoints/{experiment_name}", f"{model_name}__{target_class}.ckpt")
+                model = SkinClassifier.load_from_checkpoint(
+                    checkpoint_path=model_path, 
+                    in_features=features_num,
+                    criterion=get_criterion(num_targets, num_others),
+                    hyperparams=hyperparams,
+                    model_name=model_name
                 ).to(StaticCFG.DEVICE)
-            
-            print(f"Model {model_name} is defined and moved to device {StaticCFG.DEVICE}...")   
+
+                print(f"Model {model_name}__{target_class} is defined and moved to device {StaticCFG.DEVICE}...")
             
             train_test__model(
                 model, 
@@ -77,12 +91,12 @@ class Tasks:
                 hyperparams=hyperparams, 
                 target_class=target_class,
                 experiment_name=experiment_name, 
-                op_type="train"
+                op_type=op_type
                 )
             
-            print(f"Model {model_name} training is finished.")
+            print(f"Model {model_name} {op_type}ing is finished.")
         
-        return _train_model
+        return _run_model
                 
 dag = DAG(
     dag_id="Learning_Pipeline",
@@ -100,9 +114,9 @@ dag = DAG(
     },
 )
 
-SaveHyperparms = PythonOperator(
-    task_id="save_parms",
-    python_callable=Tasks._save_hyperparms,
+SaveHyperparams = PythonOperator(
+    task_id="save_params",
+    python_callable=Tasks._save_hyperparams,
     dag=dag,
     op_kwargs={
         "params": "{{ dag_run.conf.get('hyperparams', params.hyperparams) }}"
@@ -131,6 +145,61 @@ TrainResnet50 = PythonOperator(
     }
 )
 
+TestResnet50 = PythonOperator(
+    task_id="test_resnet50",
+    python_callable=Tasks._model_define("resnet50", op_type="test"),
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE,
+    op_kwargs={
+        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+    }
+)
+
+TrainDensenet201 = PythonOperator(
+    task_id="train_densenet201",
+    python_callable=Tasks._model_define("densenet201"),
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE,
+    op_kwargs={
+        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+    }
+)
+
+TestDensenet201 = PythonOperator(
+    task_id="test_densenet201",
+    python_callable=Tasks._model_define("densenet201", op_type="test"),
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE,
+    op_kwargs={
+        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+    }
+)
+
+TrainEfficientnet = PythonOperator(
+    task_id="train_efficientnet",
+    python_callable=Tasks._model_define("efficientnet_v2_l"),
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE,
+    op_kwargs={
+        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+    }
+)
+
+TestEfficientnet = PythonOperator(
+    task_id="test_efficientnet",
+    python_callable=Tasks._model_define("efficientnet_v2_l", op_type="test"),
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE,
+    op_kwargs={
+        "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+    }
+)
+
 IfSetup = ShortCircuitOperator(
     task_id="if_setup",
     python_callable=lambda **ctx: Tasks.if_run("prepare_data", **ctx),
@@ -138,10 +207,20 @@ IfSetup = ShortCircuitOperator(
     ignore_downstream_trigger_rules=False
 )
 
+Tunnel = EmptyOperator(
+    task_id="tunnel",
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE
+)
+
 # _________________________________________________________________________________ #
 
-IfSetup >> [SaveHyperparms, PrepareDatasets] >> TrainResnet50
+IfSetup >> [SaveHyperparams, PrepareDatasets] >> Tunnel
+
+Tunnel >> TrainResnet50 >> TrainDensenet201 >> TrainEfficientnet
+
+TrainEfficientnet >> TestResnet50 >> TestDensenet201 >> TestEfficientnet
 
 # _________________________________________________________________________________ #
 
-print(f"DAG {dag.dag_id} has been defined with tasks: save_parms, prepare_datasets, train_resnet50.")
+print(f"DAG {dag.dag_id} has been defined with tasks: save_hyperparams, prepare_datasets, train_resnet50, train_densenet201, train_efficientnet, test_resnet50, test_densenet201, test_efficientnet.")
