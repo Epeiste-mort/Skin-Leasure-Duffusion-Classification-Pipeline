@@ -4,7 +4,7 @@ import numpy as np
 from functools import partial
 import math
 from tqdm import tqdm
-from diffusion_pipe.ldm.diffusionmodules.openaimodel import UNetModel
+from ldm.diffusionmodules.openaimodel import UNetModel
 
 class UtilFunc():
     @staticmethod
@@ -22,9 +22,8 @@ class UtilFunc():
         return out.reshape(b, *((1,) * (len(x_shape) - 1)))
 
 class DDPM(pl.LightningModule):
-    def __init__(self, unet_config, v_posterior, original_elbo_weight, l_simple_weight, loss_type='l2'):
+    def __init__(self, unet_config, original_elbo_weight, l_simple_weight, loss_type='l2'):
         super().__init__()
-        self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         self.model = DiffusionWrapper(unet_config) 
         self.num_timesteps = 1000 # сколько шагов диффузии
         self.learning_rate = 1e-4
@@ -35,7 +34,6 @@ class DDPM(pl.LightningModule):
         self.loss_type = loss_type # тип loss для обучения, может быть 'l1' или 'l2'
         # l1 = sum(|pred - target|), l2 = sum((pred - target)^2)
 
-        self.v_posterior = v_posterior
         self.original_elbo_weight = original_elbo_weight
         self.l_simple_weight = l_simple_weight # вес для простого loss, который измеряет разницу между предсказанным шумом и реальным шумом,
         
@@ -86,8 +84,7 @@ class DDPM(pl.LightningModule):
 
         # Параметры q(x_{t-1} | x_t, x_0):
         # mean_t = c1_t * x_0 + c2_t * x_t, var_t = beta_tilde
-        posterior_variance = (1 - self.v_posterior) * betas * (1. - alphas_cumprod_prev) / (
-                1. - alphas_cumprod) + self.v_posterior * betas
+        posterior_variance = betas * (1. - alphas_cumprod_prev) / (1. - alphas_cumprod) 
         
         self.register_buffer('posterior_variance', to_torch(posterior_variance))  # beta_tilde
         self.register_buffer('posterior_log_variance_clipped', to_torch(np.log(np.maximum(posterior_variance, 1e-20))))  # log(max(beta_tilde, 1e-20))
@@ -140,11 +137,11 @@ class DDPM(pl.LightningModule):
     
         def __get_loss(self, pred, target, mean=True):
             """Вычисляет loss между предсказанным шумом и реальным шумом. Тип loss определяется self.loss_type, может быть L1 или L2."""
-            if self.loss_type == 'l1':
+            if self.ddpm.loss_type == 'l1':
                 loss = (target - pred).abs()
                 if mean:
                     loss = loss.mean()
-            elif self.loss_type == 'l2':
+            elif self.ddpm.loss_type == 'l2':
                 if mean:
                     loss = torch.nn.functional.mse_loss(target, pred)
                 else:
@@ -166,7 +163,7 @@ class DDPM(pl.LightningModule):
             """Вычисляет loss для обучения модели на данном батче изображений x_start и временных шагах t. Если noise не задан, генерирует его как нормальный шум того же размера, что и x_start."""
             
             noise = UtilFunc.set_default(noise, lambda: torch.randn_like(x_start))
-            log_prefix = 'train' if self.training else 'val'
+            log_prefix = 'train' if self.ddpm.training else 'val'
             loss_dict = {}
             
             x_noisy = self.__q_sample(x_start=x_start, t=t, noise=noise) # прямой проход диффузии: 
@@ -177,12 +174,12 @@ class DDPM(pl.LightningModule):
             loss = self.__get_loss(model_out, noise, mean=False).mean(dim=[1, 2, 3]) # вычисляем loss для каждого элемента в батче, усредняя по всем пикселям и каналам, но не по батчу, чтобы сохранить информацию о том, какой временной шаг был для каждого элемента
             loss_dict.update({f'{log_prefix}/loss_simple': loss.mean()})
             
-            loss_simple = loss.mean() * self.l_simple_weight # простой loss, который измеряет разницу между предсказанным шумом и реальным шумом, взвешенный с помощью self.l_simple_weight
-            loss_vlb = (self.lvlb_weights[t] * loss).mean() # VLB - variational lower bound, 
+            loss_simple = loss.mean() * self.ddpm.l_simple_weight # простой loss, который измеряет разницу между предсказанным шумом и реальным шумом, взвешенный с помощью self.l_simple_weight
+            loss_vlb = (self.ddpm.lvlb_weights[t] * loss).mean() # VLB - variational lower bound, 
             # это взвешенная по времени версия ELBO, которая учитывает вклад каждого временного шага в общую ELBO
             loss_dict.update({f'{log_prefix}/loss_vlb': loss_vlb})
             
-            loss = loss_simple + self.original_elbo_weight * loss_vlb # общий loss - это взвешенная сумма простого loss и ELBO-части
+            loss = loss_simple + self.ddpm.original_elbo_weight * loss_vlb # общий loss - это взвешенная сумма простого loss и ELBO-части
             loss_dict.update({f'{log_prefix}/loss': loss})
             
             return loss, loss_dict
@@ -200,17 +197,17 @@ class DDPM(pl.LightningModule):
         def __p_sample_loop(self, shape, return_intermediates=False):
             """Обратный проход по временным шагам от T до 0."""
             
-            device = self.betas.device # используем устройство, на котором находятся бета-коэффициенты, так как модель и все буферы состояния также должны быть на этом устройстве
+            device = self.ddpm.betas.device # используем устройство, на котором находятся бета-коэффициенты, так как модель и все буферы состояния также должны быть на этом устройстве
             
             b = shape[0]
             img = torch.randn(shape, device=device) # начинаем с чистого шума, который соответствует x_T в процессе диффузии
             intermediates = [img] # сохраняем промежуточные изображения на каждом шаге, чтобы можно было визуализировать процесс восстановления изображения от шума к чистому состоянию
             
-            for i in tqdm(reversed(range(0, self.num_timesteps)), desc='Sampling t', total=self.num_timesteps):
+            for i in tqdm(reversed(range(0, self.ddpm.num_timesteps)), desc='Sampling t', total=self.ddpm.num_timesteps):
                 # начинаем цикл обратной диффузии от T до 0, на каждом шаге восстанавливая изображение из более зашумленного состояния
                 img = self.__p_sample(img, torch.full((b,), i, device=device, dtype=torch.long),
-                                    clip_denoised=self.clip_denoised)
-                if i % self.log_every_t == 0 or i == self.num_timesteps - 1:
+                                    clip_denoised=getattr(self.ddpm, 'clip_denoised', True))
+                if i % getattr(self.ddpm, 'log_every_t', 100) == 0 or i == self.ddpm.num_timesteps - 1:
                     intermediates.append(img)
             if return_intermediates:
                 return img, intermediates
@@ -218,17 +215,17 @@ class DDPM(pl.LightningModule):
         
         def __predict_start_from_noise(self, x_t, t, noise):
             return (
-                    UtilFunc.extract_into_tensor(self.sqrt_recip_alphas_cumprod, t, x_t.shape) * x_t -
-                    UtilFunc.extract_into_tensor(self.sqrt_recipm1_alphas_cumprod, t, x_t.shape) * noise
+                UtilFunc.extract_into_tensor(self.ddpm.sqrt_recip_alphas_cumprod, t, x_t.shape) * x_t -
+                UtilFunc.extract_into_tensor(self.ddpm.sqrt_recipm1_alphas_cumprod, t, x_t.shape) * noise
             )
 
         def __q_posterior(self, x_start, x_t, t):
             posterior_mean = (
-                    UtilFunc.extract_into_tensor(self.posterior_mean_coef1, t, x_t.shape) * x_start +
-                    UtilFunc.extract_into_tensor(self.posterior_mean_coef2, t, x_t.shape) * x_t
+                UtilFunc.extract_into_tensor(self.ddpm.posterior_mean_coef1, t, x_t.shape) * x_start +
+                UtilFunc.extract_into_tensor(self.ddpm.posterior_mean_coef2, t, x_t.shape) * x_t
             )
-            posterior_variance = UtilFunc.extract_into_tensor(self.posterior_variance, t, x_t.shape)
-            posterior_log_variance_clipped = UtilFunc.extract_into_tensor(self.posterior_log_variance_clipped, t, x_t.shape)
+            posterior_variance = UtilFunc.extract_into_tensor(self.ddpm.posterior_variance, t, x_t.shape)
+            posterior_log_variance_clipped = UtilFunc.extract_into_tensor(self.ddpm.posterior_log_variance_clipped, t, x_t.shape)
             
             return posterior_mean, posterior_variance, posterior_log_variance_clipped
 
@@ -236,7 +233,7 @@ class DDPM(pl.LightningModule):
             """Получаем предсказание модели для x_t и t, восстанавливаем x_0 из x_t и предсказанного шума, используя формулу 
             x̂_0 = sqrt(1/ᾱ_t) * x_t - sqrt(1/ᾱ_t - 1) * ε̂, и затем вычисляем параметры апостериорного распределения q(x_{t-1} | x_t, x_0)."""
             
-            model_out = self.model(x, t)
+            model_out = self.ddpm.model(x, t)
             x_recon = self.__predict_start_from_noise(x, t=t, noise=model_out) # восстанавливаем x_0 из x_t и предсказанного шума, используя формулу x̂_0 = sqrt(1/ᾱ_t) * x_t - sqrt(1/ᾱ_t - 1) * ε̂
             
             if clip_denoised: # ограничиваем восстановленное изображение в диапазоне [-1, 1], так как пиксели обычно нормализуются в этом диапазоне
@@ -299,8 +296,8 @@ class DDPM(pl.LightningModule):
         
     @torch.no_grad()
     def sample_step(self, batch_size=16, return_intermediates=False):
-        image_size = self.image_size
-        channels = self.channels
+        image_size = self.model.diffusion_model.image_size
+        channels = self.model.diffusion_model.in_channels
         
         shape = (batch_size, channels, image_size, image_size) # [B, C, H, W]
         
@@ -316,7 +313,6 @@ class DDPM(pl.LightningModule):
         # например, добавить weight decay или использовать другой оптимизатор
         
         return opt
-
 
 class DiffusionWrapper(pl.LightningModule):
     def __init__(self, diff_model_config):
