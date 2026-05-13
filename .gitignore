@@ -9,3 +9,4 @@ tmp*
 lightning_logs*
 ubuntu_venv
 training_metadata/
+ldm
