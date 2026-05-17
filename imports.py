@@ -1,5 +1,6 @@
 import os
 import numpy as np
+import math
 import pandas as pd
 import torch
 import matplotlib.pyplot as plt 
@@ -27,6 +28,7 @@ from lightning.pytorch.loggers import TensorBoardLogger
 from torchmetrics.classification import BinaryAccuracy
 from torch.utils.data import random_split
 from torch.utils.data import DataLoader
-from lightning.pytorch.callbacks import ModelCheckpoint
+from lightning.pytorch.callbacks import ModelCheckpoint, EarlyStopping
+import pytorch_lightning as pl
 
 print("All imports successfully loaded...")

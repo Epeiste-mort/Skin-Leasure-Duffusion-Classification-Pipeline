@@ -4,7 +4,8 @@ import numpy as np
 from functools import partial
 import math
 from tqdm import tqdm
-from ldm.diffusionmodules.openaimodel import UNetModel
+
+from diffusion_pipe.ldm.diffusionmodules.openaimodel import UNetModel
 
 class UtilFunc():
     @staticmethod
@@ -203,8 +204,12 @@ class DDPM(pl.LightningModule):
             img = torch.randn(shape, device=device) # начинаем с чистого шума, который соответствует x_T в процессе диффузии
             intermediates = [img] # сохраняем промежуточные изображения на каждом шаге, чтобы можно было визуализировать процесс восстановления изображения от шума к чистому состоянию
             
-            for i in tqdm(reversed(range(0, self.ddpm.num_timesteps)), desc='Sampling t', total=self.ddpm.num_timesteps):
+            for i in range(0, self.ddpm.num_timesteps):
                 # начинаем цикл обратной диффузии от T до 0, на каждом шаге восстанавливая изображение из более зашумленного состояния
+                
+                if i % 2 == 0:
+                    print(f"Sampling timestep {i + 1}/{self.ddpm.num_timesteps}...")
+                
                 img = self.__p_sample(img, torch.full((b,), i, device=device, dtype=torch.long),
                                     clip_denoised=getattr(self.ddpm, 'clip_denoised', True))
                 if i % getattr(self.ddpm, 'log_every_t', 100) == 0 or i == self.ddpm.num_timesteps - 1:
