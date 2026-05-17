@@ -13,3 +13,4 @@ ldm
 dumps
 diffusion_pipe/checkpoints
 ddpm_logs
+generations
