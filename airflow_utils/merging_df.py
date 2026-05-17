@@ -37,11 +37,14 @@ class Merger():
         print("Datasets loaded successfully. Preparing to preprocess...")
     
     def __converting_objects(self, test, train):
-        test_X = test.drop(columns=["y"])
-        test_X = test_X.map(lambda x: int(x))
-        
-        train_X = train.drop(columns=["y"])
-        train_X = train_X.map(lambda x: int(x))
+        test_X = test.drop(columns=["y"]).copy()
+        train_X = train.drop(columns=["y"]).copy()
+
+        # Приводим только bool-колонки к int, чтобы не ломаться на NaN в числовых признаках.
+        for df in (test_X, train_X):
+            bool_cols = df.select_dtypes(include=["bool"]).columns
+            if len(bool_cols) > 0:
+                df[bool_cols] = df[bool_cols].astype(int)
     
         return test_X, train_X 
     
@@ -135,6 +138,7 @@ class Merger():
         
         train_size = int(0.8 * len(merged_train))
         val_size = len(merged_train) - train_size
+        overall_size = len(merged_train) + len(merged_test)
         
         stratify_labels = merged_train[self.ref_columns].idxmax(axis=1)
         merged_train, merged_val = train_test_split(merged_train, test_size=val_size, random_state=42, stratify=stratify_labels)
@@ -144,12 +148,12 @@ class Merger():
         
         print(f"Top 3 rare classes detected: \n{rare_classes}", end="\n")
         
-        torch.save(merged_test, os.path.join(self.DATASETS_PATH, "merged_test.pt"))
-        torch.save(merged_train, os.path.join(self.DATASETS_PATH, "merged_train.pt"))  
-        torch.save(merged_val, os.path.join(self.DATASETS_PATH, "merged_val.pt"))
+        torch.save(merged_test, os.path.join(self.DATASETS_PATH, f"{overall_size}__merged_test.pt"))
+        torch.save(merged_train, os.path.join(self.DATASETS_PATH, f"{overall_size}__merged_train.pt"))  
+        torch.save(merged_val, os.path.join(self.DATASETS_PATH, f"{overall_size}__merged_val.pt"))
         
         print(f"Merged train set size: {len(merged_train)}; Merged test set size: {len(merged_test)}; Merged val set size: {len(merged_val)} saved in compressed/.")
         
         self.__delete() # пока что пусть будет private 
         
-        return rare_classes.index.tolist()
+        return {"rare_classes": rare_classes.index.tolist(), "overall_size": overall_size}

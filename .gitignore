@@ -10,4 +10,6 @@ lightning_logs*
 ubuntu_venv
 training_metadata/
 ldm
-tb_logs
+dumps
+diffusion_pipe/checkpoints
+ddpm_logs

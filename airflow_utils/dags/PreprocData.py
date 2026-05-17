@@ -1,4 +1,10 @@
-from imports import *
+from airflow import DAG
+from airflow.operators.python import PythonOperator, ShortCircuitOperator
+import os
+from pathlib import Path
+from datetime import datetime
+from airflow.models.param import Param
+from airflow.utils.trigger_rule import TriggerRule
 
 PROJECT_DIR = Path("/home/user/projects/CW-pipeline")
 os.chdir(PROJECT_DIR)
@@ -27,19 +33,30 @@ class Tasks:
     def _merge_task(**kwargs):
         from airflow_utils.merging_df import Merger 
         
-        rare_classes = Merger().run()
-        ti = kwargs["ti"]
-        ti.xcom_push(key="rare_classes", value=rare_classes)
+        merge_dict = Merger().run()
         
-        return rare_classes
+        ti = kwargs["ti"]
+        ti.xcom_push(key="rare_classes", value=merge_dict["rare_classes"])
+        ti.xcom_push(key="overall_size", value=merge_dict["overall_size"])
+        
+        return merge_dict
 
     def _augment_task(cycles: int, plot_distr: bool, thresholds: dict, **kwargs):
         from airflow_utils.augmenting_df import Augmentor
         
         ti = kwargs["ti"]
         rare_classes = ti.xcom_pull(key="rare_classes", task_ids="merge_datasets")
-        
+            
         return Augmentor().run(cycles=cycles, plot_distr=plot_distr, thresholds=thresholds, rare_classes=rare_classes) 
+    
+    def _scatter_pics(**kwargs):
+        from airflow_utils.preparing_datasets import saving_pics
+        PIC_DIR = "dumps/pics"
+        
+        ti = kwargs["ti"]
+        overall_size = ti.xcom_pull(key="overall_size", task_ids="merge_datasets")
+        
+        saving_pics(PIC_DIR, threshold=25, datasets_id=overall_size)
 
 dag = DAG(
     dag_id="Datasets_Combiner",
@@ -53,8 +70,9 @@ dag = DAG(
         "df_size": Param(500, type="integer", title="Dataset size"),
         "aug_cycles": Param(1, type="integer", title="Augmentation cycles"),
         "thresholds": Param({"dx_vasc": 0.5, "dx_bkl": 0.5, "dx_df": 0.5}, type="object", title="Augmentation thresholds"),
-        "augment_data": Param(True, type="boolean", title="Augment data"),
+        "augment_data": Param(False, type="boolean", title="Augment data"),
         "plot_distr": Param(True, type="boolean", title="Plot distribution"),
+        "if_scatter": Param(True, type="boolean", title="Scatter pictures"),
     },
 )
    
@@ -134,13 +152,20 @@ AugmentProcessor = PythonOperator(
     },
 )
 
+ScatterPics = PythonOperator(
+    task_id="scatter_pics",
+    python_callable=Tasks._scatter_pics,
+    dag=dag,
+    trigger_rule=TriggerRule.NONE_FAILED
+)
+
 # _________________________________________________________________________________ #
 
 CheckHam >> HamPreprocessor
 CheckIsic >> IsicPreprocessor
 CheckPad >> PadPreprocessor
 
-[HamPreprocessor, IsicPreprocessor, PadPreprocessor] >> MergeProcessor >> IfAugment >> AugmentProcessor
+[HamPreprocessor, IsicPreprocessor, PadPreprocessor] >> MergeProcessor >> IfAugment >> AugmentProcessor >> ScatterPics
 
 # _________________________________________________________________________________ #
 

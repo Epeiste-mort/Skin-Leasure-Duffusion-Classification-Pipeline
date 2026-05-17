@@ -116,6 +116,15 @@ class PAD_UFES():
         train_df_copy = train_df.copy()
         test_df_copy = test_df.copy()
 
+        nan_count = train_df_copy.isna().sum().sum() + test_df_copy.isna().sum().sum()
+
+        print("Nan check is being performed... Nan count:", nan_count) # проверим на наличие пропущенных значений после обработки изображений
+
+        if nan_count > 0:
+            print(f"Warning: {nan_count} NaN values found in the dataset after processing images.")
+            print(train_df_copy.isna().sum())
+            print(test_df_copy.isna().sum())
+
         self.__plot_distr(
             data=preproc_df_copy.loc[train_df_copy.index],
             filename="pad_train_distribution.png"

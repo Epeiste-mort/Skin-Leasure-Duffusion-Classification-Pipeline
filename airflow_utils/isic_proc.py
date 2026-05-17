@@ -94,6 +94,15 @@ class ISIC():
         test_df["y"] = test_df["y"].apply(lambda x: transform(Image.open(x)))
         train_df["y"] = train_df["y"].apply(lambda x: transform(Image.open(x)))
 
+        nan_count = train_df.isna().sum().sum() + test_df.isna().sum().sum()
+        
+        print("Nan check is being performed... Nan count:", nan_count) # проверим на наличие пропущенных значений после обработки изображений
+
+        if nan_count > 0:
+            print(f"Warning: {nan_count} NaN values found in the dataset after processing images.")
+            print(train_df.isna().sum())
+            print(test_df.isna().sum())
+
         self.__plot_distr(
             data=self.train_df,
             filename="isic_train_distribution.png"

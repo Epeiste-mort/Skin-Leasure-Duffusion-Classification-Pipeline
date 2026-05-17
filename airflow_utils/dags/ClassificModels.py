@@ -1,5 +1,16 @@
 from airflow_utils.nn_models_init import SkinClassifier
-from imports import *
+from airflow import DAG
+from airflow.operators.python import PythonOperator, ShortCircuitOperator
+from airflow.operators.empty import EmptyOperator
+import os
+from pathlib import Path
+from datetime import datetime
+from airflow.models.param import Param
+from airflow.utils.trigger_rule import TriggerRule
+import json
+import ast
+import torch
+
 from training_metadata.config import StaticCFG, return_params_template, get_criterion
 
 PROJECT_DIR = Path("/home/user/projects/CW-pipeline")
@@ -23,10 +34,10 @@ class Tasks:
     def if_run(flag, **context):
         return bool(context["params"][flag])
 
-    def _prepare_datasets(features, target_class, pipeline_type):
+    def _prepare_datasets(features, target_class, pipeline_type, id):
             from airflow_utils.preparing_datasets import DatasetSettings
             
-            DatasetSettings(features, target_class, pipeline_type).setup()
+            DatasetSettings(features, target_class, pipeline_type, id).setup()
     
     def _model_define(model_name: str = "resnet50", op_type: str = "train"): 
         from airflow_utils.nn_models_init import dataloaders_define
@@ -111,6 +122,7 @@ dag = DAG(
         "features": Param(StaticCFG.CLASSES, type="array", title="Training features"),
         "experiment_name": Param("experiment_1", type="string", title="Experiment name"),
         "prepare_data": Param(True, type="boolean", title="Prepare data"),
+        "dataset_id": Param(0, type="integer", title="Dataset ID")
     },
 )
 
@@ -130,7 +142,8 @@ PrepareDatasets = PythonOperator(
     op_kwargs={
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "pipeline_type": "{{ dag_run.conf.get('pipeline_type', params.pipeline_type) }}",
-        "features": "{{ dag_run.conf.get('features', params.features) }}"
+        "features": "{{ dag_run.conf.get('features', params.features) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
@@ -141,7 +154,8 @@ TrainResnet50 = PythonOperator(
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
-        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
@@ -152,7 +166,8 @@ TestResnet50 = PythonOperator(
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
-        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
@@ -163,7 +178,8 @@ TrainDensenet201 = PythonOperator(
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
-        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
@@ -174,7 +190,8 @@ TestDensenet201 = PythonOperator(
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
-        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
@@ -185,7 +202,8 @@ TrainEfficientnet = PythonOperator(
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
-        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
@@ -196,7 +214,8 @@ TestEfficientnet = PythonOperator(
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
-        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}"
+        "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
+        "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 

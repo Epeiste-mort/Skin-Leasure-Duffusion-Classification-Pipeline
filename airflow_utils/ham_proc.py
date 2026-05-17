@@ -68,13 +68,10 @@ class HAM():
         print(f"Plot saved in {os.path.join(OUTPUT_DIR, filename)}.")
 
     def __preproc(self, proc_metadata):
-        # удаляем каждый второй элемент из класса "nv" (возможно тоже нужно будет переделать логику в виде flag-а для более гибкого управления)
-        index_to_del = proc_metadata[proc_metadata["dx"] == "nv"].iloc[::2].index 
-        df_proc = proc_metadata.drop(index=index_to_del) # удаляем отобранные элементы
-        location_img = proc_metadata["image_id"].drop(index=index_to_del)
+        location_img = proc_metadata["image_id"]
 
         # удаляем ненужные колонки
-        preproc_df = df_proc.drop(columns=["lesion_id", "image_id"])
+        preproc_df = proc_metadata.drop(columns=["lesion_id", "image_id"])
         # делаем one-hot
         df_encoded = pd.get_dummies(preproc_df, columns=["dx", "localization", "sex"], dtype=int) 
 
@@ -88,8 +85,15 @@ class HAM():
 
         df_encoded["y"] = targ_df
         
+        nan_count = df_encoded.isna().sum().sum()
+        
+        print("Nan check is being performed... Nan count:", nan_count) # проверим на наличие пропущенных значений после обработки изображений
+        
+        if nan_count > 0:
+            print(f"Warning: {nan_count} NaN values found in the dataset after processing images.")
+            print(df_encoded.isna().sum())
+        
         train_df, test_df = self.__splitting(
-            idx_delete=index_to_del,
             final_df=df_encoded,
             proc_metadata=preproc_df
         )
@@ -111,8 +115,7 @@ class HAM():
         
         print("Preprocessing HAM finished succesfully...")
               
-    def __splitting(self, idx_delete, final_df: pd.DataFrame, proc_metadata):
-        
+    def __splitting(self, final_df: pd.DataFrame, proc_metadata):
         dx_data = proc_metadata["dx"] # получаем вначале для df_encoded
 
         try:

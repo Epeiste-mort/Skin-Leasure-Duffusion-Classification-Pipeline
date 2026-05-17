@@ -2,6 +2,35 @@ from imports import *
 from training_metadata.config import StaticCFG
 from airflow_utils.func import to_pil
 
+def saving_pics(path, datasets_id: int, threshold: int = 30):
+    to_pil = T.ToPILImage()
+    merged_train = torch.load(f'/home/user/projects/CW-pipeline/compressed/{datasets_id}__merged_train.pt', weights_only=False)
+    
+    for column in merged_train.columns:
+        if "dx_" in column:        
+            arr = merged_train[merged_train[column] == 1]['y'].values
+            dx_path = os.path.join(path, column)
+            
+            def save():
+                nonlocal arr
+                
+                for i, img in enumerate(arr):
+                    
+                    if i <= threshold:
+                        pic = to_pil(img)
+                        pic.save(dx_path + f"/img_{i}.png")
+                        
+                        print(f"Saved {dx_path}/img_{i}.png")
+                    
+                    else:
+                        break
+            
+            if os.path.exists(dx_path):
+                save()
+            else:
+                os.makedirs(dx_path)
+                save()
+
 class SLesionDataset(Dataset):
     def __init__(
         self,
@@ -75,21 +104,22 @@ class SLesionDataset(Dataset):
         return len(self.data)
 
 class DatasetSettings():
-    def __init__(self, features: list, target_class: str, pipeline_type: str):
+    def __init__(self, features: list, target_class: str, pipeline_type: str, id: int):
         self.features = features
         self.target_class = target_class
         self.pipeline_type = pipeline_type
+        self.dataset_id = id
 
     def setup(self):
         train_dataset = SLesionDataset(
-            data_path="compressed/merged_train.pt",
+            data_path=f"compressed/{self.dataset_id}__merged_train.pt",
             features=self.features,
             target_class=self.target_class,
             pipeline_type=self.pipeline_type
         )
 
         test_dataset = SLesionDataset(
-            data_path="compressed/merged_test.pt",
+            data_path=f"compressed/{self.dataset_id}__merged_test.pt",
             features=self.features,
             target_class=self.target_class,
             pipeline_type=self.pipeline_type
@@ -108,7 +138,7 @@ class DatasetSettings():
                 "val": val_dataset,
                 "test": test_dataset
             },
-            f"compressed/datasets.pt"
+            f"compressed/{self.dataset_id}__datasets.pt"
         )
         
         print("Datasets saved successfully.")
