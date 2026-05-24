@@ -36,6 +36,7 @@ class DiffusionBase():
     def __image_transform(self, data):
         transform = T.Compose([
             T.ToPILImage(),
+            T.Lambda(lambda img: img.convert('RGB')),
             T.Resize((self.params['image_size'], self.params['image_size'])),
             T.ToTensor()
         ])
@@ -53,10 +54,13 @@ class DiffusionBase():
             class_to_diffuse = list(set(dataset.columns).intersection([diff_class]))
             class_to_diffuse = class_to_diffuse[0]
             
+            print(f"Diffusing class '{class_to_diffuse}' from dataset with id {dataset_id}...")
+            
             data_to_diffuse = tanh_squeezing(self.__image_transform(dataset[dataset[class_to_diffuse] == 1]['y'].values))
         else:
             if self.dataset_path:
-                pass
+                dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{self.dataset_path}', weights_only=False)
+                data_to_diffuse = tanh_squeezing(self.__image_transform(dataset.values))
             else:
                 raise AttributeError("Neither 'dataset_id' nor 'self.dataset_path' are defined...")
         
@@ -86,7 +90,6 @@ class DiffusionBase():
             accelerator='auto',
             devices=1,
             logger=logger,
-            enable_progress_bar=True,
             log_every_n_steps=1,
             enable_checkpointing=True,
             default_root_dir="/home/user/projects/CW-pipeline/diffusion_pipe",
@@ -132,14 +135,16 @@ def changing_format(img_tensor):
     return img.clip(0, 1)
 
 def sample(model, model_name, dataset_id, num_samples=1):
-    SAVING_PATH = f"diffusion_pipe/generations/{dataset_id}__{model_name}"
+    IMG_SAVING_PATH = f"diffusion_pipe/generations/{dataset_id}__{model_name}/images"
+    INTER_SAVING_PATH = f"diffusion_pipe/generations/{dataset_id}__{model_name}/intermediates"
     
-    os.makedirs(SAVING_PATH, exist_ok=True)
+    os.makedirs(IMG_SAVING_PATH, exist_ok=True)
+    os.makedirs(INTER_SAVING_PATH, exist_ok=True)
     
     model.eval()
 
     with torch.no_grad():
-        final_sample, _ = model.sample_step(
+        final_sample, intermediates = model.sample_step(
             batch_size=num_samples,
             return_intermediates=True
         )
@@ -147,4 +152,10 @@ def sample(model, model_name, dataset_id, num_samples=1):
     for i in range(num_samples):
         img = changing_format(final_sample[i])
         
-        Image.fromarray((img * 255).astype(np.uint8)).save(f"{SAVING_PATH}/sample_{i}.png")
+        Image.fromarray((img * 255).astype(np.uint8)).save(f"{IMG_SAVING_PATH}/sample_{i}.png")
+    
+    for i in range(len(intermediates)):
+        img = changing_format(intermediates[i][0])
+        
+        Image.fromarray((img * 255).astype(np.uint8)).save(f"{INTER_SAVING_PATH}/intermediate_{i}.png")
+        

@@ -21,7 +21,7 @@ class Tasks:
     def if_run(flag, **context):
         return bool(context["params"][flag])
 
-    def _diffuse_data(hyperparams: dict, batch_size: int, dataset_id: int, diff_class: str, dataset_path: str = None):
+    def _diffuse_data(hyperparams: dict, epochs: int, batch_size: int, dataset_id: int, diff_class: str, dataset_path: str = None):
         from airflow_utils.diffusion_tools import DiffusionBase # избегаем тяжелых импортов при загрузке DAG
         
         dataset_id = int(dataset_id)
@@ -29,10 +29,12 @@ class Tasks:
         batch_size = int(batch_size)
         diff_class = str(diff_class)
         dataset_path = str(dataset_path)
+        epochs = int(epochs)
         
         diff_base = DiffusionBase()
         diff_base.params = hyperparams
         diff_base.dataset_path = dataset_path
+        diff_base.epochs = epochs
         
         data_to_diffuse = diff_base.data_unload(dataset_id, diff_class=diff_class)
         
@@ -40,9 +42,7 @@ class Tasks:
         
         diff_base.model = diff_base.set_model()
         diff_base.setup_fit_trainer(diff_base.model, diff_class, train_loader)
-        
-        return data_to_diffuse
-    
+            
     def _sample_imgs(hyperparams: dict, model_name: str, dataset_id: int, num_samples: int):
         from airflow_utils.diffusion_tools import DiffusionBase, sample # избегаем тяжелых импортов при загрузке DAG
         
@@ -66,6 +66,7 @@ dag = DAG(
     max_active_runs=1,
     params={
         "hyperparams": Param(default=return_params_template(), type="object"),
+        "epochs": Param(default=100, type="integer"),
         "batch_size": Param(default=16, type="integer"),
         "dataset_id": Param(default=0, type="integer"),
         "diff_class": Param(default="dx_df", type="string"),
@@ -83,7 +84,8 @@ DiffuseModel = PythonOperator(
         "batch_size": "{{ params.batch_size }}",
         "dataset_id": "{{ params.dataset_id }}",
         "diff_class": "{{ params.diff_class }}",
-        "dataset_path": "{{ params.dataset_path }}"
+        "dataset_path": "{{ params.dataset_path }}",
+        "epochs": "{{ params.epochs }}"
     }
 )
 
@@ -100,14 +102,14 @@ SampleDiffusion = PythonOperator(
     }
 )
 
-MonitorDiffusion = BashOperator(
-    task_id="monitor_diffusion",
-    bash_command=(
-        "lsof -ti :6006 | xargs -r kill -9;"
-        "tensorboard --logdir /home/user/projects/CW-pipeline/diffusion_pipe/ddpm_logs/experiment_{{ params.diff_class }} --port 6006"
-        ),
-    dag=dag,
-)
+# MonitorDiffusion = BashOperator(
+#     task_id="monitor_diffusion",
+#     bash_command=(
+#         "lsof -ti :6006 | xargs -r kill -9;"
+#         "tensorboard --logdir /home/user/projects/CW-pipeline/diffusion_pipe/ddpm_logs/experiment_{{ params.diff_class }} --port 6006"
+#         ),
+#     dag=dag,
+# )
 
 DiffuseModel >> SampleDiffusion
-MonitorDiffusion
+# MonitorDiffusion
