@@ -128,6 +128,14 @@ class DDPM(pl.LightningModule):
         
         return betas.numpy()
     
+    def q_sample(self, x_start, t, noise):
+        """Получаем x_t из x_0 и шума, используя формулу q(x_t | x_0) = N(x_t; sqrt(alpha_cumprod) * x_0, (1 - alpha_cumprod) * I)."""
+        
+        noise = UtilFunc.set_default(noise, lambda: torch.randn_like(x_start)) # если шум не задан, генерируем его как тензор того же размера, заполненный нормальным шумом
+        # формула для получения x_t из x_0 и шума, соответствует формуле q(x_t | x_0) = N(x_t; sqrt(alpha_cumprod) * x_0, (1 - alpha_cumprod) * I)
+        return (UtilFunc.extract_into_tensor(self.sqrt_alphas_cumprod, t, x_start.shape) * x_start +
+                UtilFunc.extract_into_tensor(self.sqrt_one_minus_alphas_cumprod, t, x_start.shape) * noise)
+    
     class ForwardDiffusion():
         """Класс для прямого прохода диффузии, который используется для обучения модели. 
         Он берет чистые изображения x_start и добавляет к ним шум в соответствии с формулой q(x_t | x_0) = N(x_t; sqrt(alpha_cumprod) * x_0, (1 - alpha_cumprod) * I), 
@@ -195,29 +203,61 @@ class DDPM(pl.LightningModule):
             self.ddpm = ddpm
 
         @torch.no_grad()
-        def __p_sample_loop(self, shape, return_intermediates=False):
-            """Обратный проход по временным шагам от T до 0."""
-            
-            device = self.ddpm.betas.device # используем устройство, на котором находятся бета-коэффициенты, так как модель и все буферы состояния также должны быть на этом устройстве
-            
-            b = shape[0]
-            img = torch.randn(shape, device=device) # начинаем с чистого шума, который соответствует x_T в процессе диффузии
-            intermediates = [img] # сохраняем промежуточные изображения на каждом шаге, чтобы можно было визуализировать процесс восстановления изображения от шума к чистому состоянию
-            
-            for i in range(0, self.ddpm.num_timesteps):
-                # начинаем цикл обратной диффузии от T до 0, на каждом шаге восстанавливая изображение из более зашумленного состояния
-                
-                if i % 2 == 0:
-                    print(f"Sampling timestep {i + 1}/{self.ddpm.num_timesteps}...")
-                
-                img = self.__p_sample(img, torch.full((b,), i, device=device, dtype=torch.long),
-                                    clip_denoised=getattr(self.ddpm, 'clip_denoised', True))
-                if i % getattr(self.ddpm, 'log_every_t', 100) == 0 or i == self.ddpm.num_timesteps - 1:
+        def run_from_xt(self, x_t, t_start, return_intermediates=False):
+            device = x_t.device
+            b = x_t.shape[0]
+
+            img = x_t
+            intermediates = [img]
+
+            for i in reversed(range(t_start + 1)):
+                if i % 100 == 0:
+                    print(f"Img2img sampling timestep {i}/{t_start}...")
+
+                t = torch.full((b,), i, device=device, dtype=torch.long)
+
+                img = self.__p_sample(
+                    img,
+                    t,
+                    clip_denoised=getattr(self.ddpm, 'clip_denoised', True)
+                )
+
+                if i % getattr(self.ddpm, 'log_every_t', 100) == 0 or i == 0:
                     intermediates.append(img)
+
             if return_intermediates:
                 return img, intermediates
+
             return img
-        
+            
+        @torch.no_grad()
+        def __p_sample_loop(self, shape, return_intermediates=False):
+            device = self.ddpm.betas.device
+            b = shape[0]
+
+            img = torch.randn(shape, device=device)
+            intermediates = [img]
+
+            for i in reversed(range(self.ddpm.num_timesteps)):
+                if i % 100 == 0:
+                    print(f"Sampling timestep {i}/{self.ddpm.num_timesteps - 1}...")
+
+                t = torch.full((b,), i, device=device, dtype=torch.long)
+
+                img = self.__p_sample(
+                    img,
+                    t,
+                    clip_denoised=getattr(self.ddpm, 'clip_denoised', True)
+                )
+
+                if i % getattr(self.ddpm, 'log_every_t', 100) == 0 or i == 0:
+                    intermediates.append(img)
+
+            if return_intermediates:
+                return img, intermediates
+
+            return img
+            
         def __predict_start_from_noise(self, x_t, t, noise):
             return (
                 UtilFunc.extract_into_tensor(self.ddpm.sqrt_recip_alphas_cumprod, t, x_t.shape) * x_t -

@@ -2,6 +2,7 @@ from imports import *
 from glob import glob
 
 from diffusion_pipe.ddpm_demo import DiffusionWrapper, DDPM as DDPMModel
+from diffusion_pipe import ddpm_demo
 
 class DiffusionBase():
     def __init__(self):
@@ -13,6 +14,34 @@ class DiffusionBase():
     
     def set_model(self):
         return DDPMModel(unet_config=self.params, original_elbo_weight=0.0, l_simple_weight=1.0, loss_type='l2')
+    
+    @torch.no_grad()
+    def img2img_step(self, init_img, strength=0.3, noise=None, return_intermediates=False):
+        self.model.eval()
+        
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        init_img = init_img.to(device)
+
+        model_data = self.model 
+        
+        t_start = int(strength * (model_data.num_timesteps - 1))
+        t_start = max(0, min(t_start, model_data.num_timesteps - 1))
+
+        b = init_img.shape[0]
+        t = torch.full((b,), t_start, device=device, dtype=torch.long)
+
+        if noise is None:
+            noise = torch.randn_like(init_img)
+
+        x_t = model_data.q_sample(init_img, t, noise=noise)
+
+        back_diff = model_data.BackwardDiffusion(model_data)
+
+        return back_diff.run_from_xt(
+            x_t,
+            t_start,
+            return_intermediates=return_intermediates
+        )
     
     def load_model(self, model_path):
         resolved_path = model_path
@@ -158,4 +187,18 @@ def sample(model, model_name, dataset_id, num_samples=1):
         img = changing_format(intermediates[i][0])
         
         Image.fromarray((img * 255).astype(np.uint8)).save(f"{INTER_SAVING_PATH}/intermediate_{i}.png")
-        
+
+
+def load_img_for_ddpm(path, image_size):
+    transform = T.Compose([
+        T.Resize((image_size, image_size)),
+        T.ToTensor()
+    ])
+
+    img = Image.open(path).convert("RGB")
+
+    x = transform(img)       # [C, H, W], значения [0, 1]
+    x = x * 2.0 - 1.0        # [0, 1] -> [-1, 1]
+    x = x.unsqueeze(0)       # [C, H, W] -> [1, C, H, W]
+
+    return x
