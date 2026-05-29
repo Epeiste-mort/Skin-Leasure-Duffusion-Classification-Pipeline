@@ -15,7 +15,6 @@ from dotenv import load_dotenv
 from PIL import Image
 from sklearn.model_selection import train_test_split
 from torch.nn import BCEWithLogitsLoss
-from torchvision.models import ResNet50_Weights
 from dataclasses import dataclass
 from numpy import float64
 from torch.optim import Adam

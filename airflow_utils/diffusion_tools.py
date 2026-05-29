@@ -107,13 +107,6 @@ class DiffusionBase():
             save_top_k=1,  
         )
         
-        # stopping = EarlyStopping(
-        #     monitor="train/loss_epoch",
-        #     patience=10,
-        #     verbose=True,
-        #     mode="min"
-        # )
-
         trainer = pl.Trainer(
             max_epochs=self.epochs,
             accelerator='auto',
@@ -128,23 +121,6 @@ class DiffusionBase():
         trainer.fit(model, train_dataloaders=data_loader)
         
         return model 
-
-def return_params_template():
-    UNET_PARAMS = {
-        'image_size': 64,
-        'in_channels': 3,
-        'model_channels': 64,
-        'out_channels': 3,
-        'num_res_blocks': 1,
-        'attention_resolutions': (8,),
-        'dropout': 0.15,
-        'channel_mult': (1, 2, 4),
-        'use_checkpoint': True,
-        'use_scale_shift_norm': True,
-        'num_heads': 2
-    } 
-    
-    return UNET_PARAMS
 
 class ImageOnlyDataset(Dataset):
     def __init__(self, images):

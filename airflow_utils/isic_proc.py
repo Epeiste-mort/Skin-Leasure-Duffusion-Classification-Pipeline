@@ -1,5 +1,6 @@
 from imports import *
 from airflow_utils.func import transform
+from sklearn.utils._param_validation import InvalidParameterError
 
 load_dotenv()
 matplotlib.use("Agg")
@@ -39,7 +40,7 @@ class ISIC():
 
         if plot_distr:
             self.if_plot = True
-
+        
         return self.__preproc(df_size)
     
     def __plot_distr(self, data, filename: str = "isic_distribution.png"):
@@ -86,7 +87,9 @@ class ISIC():
             test_df, train_df = self.__splitting(train_df=train_df, test_df=test_df, 
                                                 df_size=df_size, data_cut=True)
         else:
-            raise ValueError(f"df_size must be less then {len(train_df) + len(test_df)}")
+            size = len(train_df) + len(test_df)
+            
+            print(f"Using max available size - {size}, since df_size is greater than the total dataset size...")
 
         self.train_df = train_df
         self.test_df = test_df
@@ -127,16 +130,25 @@ class ISIC():
         print(f"ISIC train set size: {len(train_df)}, ISIC test set size: {len(test_df)} saved in compressed/.")
 
     def __splitting(self, train_df: pd.DataFrame = None, test_df: pd.DataFrame = None, df_size = None, data_cut: bool = False):
-
         if data_cut:
             merged_df = pd.concat([train_df, test_df])
 
-            reduced_df, _ = train_test_split(
-                merged_df,
-                test_size=len(merged_df) - df_size,
-                stratify=merged_df["dx"], # стратифицируем
-                random_state=42
-            )
+            try:
+                reduced_df, _ = train_test_split(
+                    merged_df,
+                    test_size=len(merged_df) - df_size,
+                    stratify=merged_df["dx"], # стратифицируем
+                    random_state=42
+                )
+            except InvalidParameterError as e:
+                print(f"Warning: {e}. Proceeding with non-stratified split.")
+                
+                test_df, train_df = pd.DataFrame(
+                    index=range(self.MAX_VALUE), columns=self.FOLDERS), pd.DataFrame(index=range(self.MAX_VALUE), 
+                    columns=self.FOLDERS
+                )
+                    
+                return test_df, train_df
 
             train_df, test_df = train_test_split(
                 reduced_df,

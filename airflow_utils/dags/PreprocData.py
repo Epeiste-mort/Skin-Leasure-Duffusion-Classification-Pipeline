@@ -168,5 +168,3 @@ CheckPad >> PadPreprocessor
 [HamPreprocessor, IsicPreprocessor, PadPreprocessor] >> MergeProcessor >> IfAugment >> AugmentProcessor >> ScatterPics
 
 # _________________________________________________________________________________ #
-
-print(f"DAG {dag.dag_id} has been defined with tasks: process_ham, process_isic, process_pad_ufes, merge_datasets, augment_datasets.")

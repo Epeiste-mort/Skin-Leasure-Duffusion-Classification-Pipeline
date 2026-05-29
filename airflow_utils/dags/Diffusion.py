@@ -6,11 +6,24 @@ from pathlib import Path
 from datetime import datetime
 from airflow.models.param import Param
 from airflow.utils.trigger_rule import TriggerRule
-from torch.utils.data import DataLoader
 import ast
 
-from airflow_utils.diffusion_tools import return_params_template, ImageOnlyDataset
-from diffusion_pipe.ldm.diffusionmodules import model
+def return_params_template():
+    UNET_PARAMS = {
+        'image_size': 64,
+        'in_channels': 3,
+        'model_channels': 64,
+        'out_channels': 3,
+        'num_res_blocks': 1,
+        'attention_resolutions': (8,),
+        'dropout': 0.15,
+        'channel_mult': (1, 2, 4),
+        'use_checkpoint': True,
+        'use_scale_shift_norm': True,
+        'num_heads': 2
+    } 
+    
+    return UNET_PARAMS
 
 PROJECT_DIR = Path("/home/user/projects/CW-pipeline")
 os.chdir(PROJECT_DIR)
@@ -22,7 +35,8 @@ class Tasks:
         return bool(context["params"][flag])
 
     def _diffuse_data(hyperparams: dict, epochs: int, batch_size: int, dataset_id: int, diff_class: str, dataset_path: str = None):
-        from airflow_utils.diffusion_tools import DiffusionBase # избегаем тяжелых импортов при загрузке DAG
+        from airflow_utils.diffusion_tools import DiffusionBase, ImageOnlyDataset
+        from torch.utils.data import DataLoader
         
         dataset_id = int(dataset_id)
         hyperparams = ast.literal_eval(hyperparams)
@@ -45,6 +59,9 @@ class Tasks:
             
     def _sample_imgs(hyperparams: dict, model_name: str, dataset_id: int, num_samples: int):
         from airflow_utils.diffusion_tools import DiffusionBase, sample # избегаем тяжелых импортов при загрузке DAG
+        from ..func import get_files_sorted_by_mtime
+        
+        CHECKPOINTS_DIR = "/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints/"
         
         dataset_id = int(dataset_id)    
         model_name = str(model_name)
@@ -54,7 +71,12 @@ class Tasks:
         diff_base = DiffusionBase()
         diff_base.params = hyperparams
         
-        diff_base.load_model(f"/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints/{model_name}.ckpt")
+        models = list(filter(lambda x: model_name in x, get_files_sorted_by_mtime(CHECKPOINTS_DIR)))
+        
+        if len(models) == 0:
+            raise FileNotFoundError(f"No model found with name '{model_name}' in checkpoints directory!")
+        
+        diff_base.load_model(os.path.join(CHECKPOINTS_DIR, models[0]))
         
         sample(diff_base.model, model_name, dataset_id, num_samples=num_samples)
 

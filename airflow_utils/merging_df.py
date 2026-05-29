@@ -58,7 +58,7 @@ class Merger():
         
         return merged_test, merged_train  
 
-    def __plot_distr(self, train_data, test_data, prefix: str = "train_test"):
+    def __plot_distr(self, size, train_data, test_data, prefix: str = "train_test"):
         OUTPUT_DIR = os.path.join(os.getcwd(), "plots", "merged")
         os.makedirs(OUTPUT_DIR, exist_ok=True)
         
@@ -80,7 +80,7 @@ class Merger():
             ax1.bar_label(container) 
 
         plt.tight_layout()
-        plt.savefig(os.path.join(OUTPUT_DIR, f"{prefix}__distribution.png"))
+        plt.savefig(os.path.join(OUTPUT_DIR, f"{size}.{prefix}__distribution.png"))
         plt.close()
         
         return train_data.sort_values().iloc[:3]
@@ -139,8 +139,8 @@ class Merger():
         stratify_labels = merged_train[self.ref_columns].idxmax(axis=1)
         merged_train, merged_val = train_test_split(merged_train, test_size=val_size, random_state=42, stratify=stratify_labels)
         
-        rare_classes = self.__plot_distr(merged_train, merged_test)
-        self.__plot_distr(merged_train, merged_val, "train_val")
+        rare_classes = self.__plot_distr(overall_size, merged_train, merged_test)
+        self.__plot_distr(overall_size, merged_train, merged_val, "train_val")
         
         print(f"Top 3 rare classes detected: \n{rare_classes}", end="\n")
         

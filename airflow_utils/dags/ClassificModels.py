@@ -1,4 +1,3 @@
-from airflow_utils.nn_models_init import SkinClassifier
 from airflow import DAG
 from airflow.operators.python import PythonOperator, ShortCircuitOperator
 from airflow.operators.empty import EmptyOperator
@@ -9,9 +8,25 @@ from airflow.models.param import Param
 from airflow.utils.trigger_rule import TriggerRule
 import json
 import ast
-import torch
 
-from training_metadata.config import StaticCFG, return_params_template, get_criterion
+def return_params_template():
+    MODELS = ["resnet50", "densenet121", "efficientnet_b0"]
+    hyperparams_list = []
+    
+    for model in MODELS:
+        hyperparams = {
+        "lr": 1e-4,
+        "epochs": 25,
+        "batch_size": 16,
+        "dropout": 0.1,
+        "model_name": None,
+        "run_model": True
+        }  
+        
+        hyperparams["model_name"] = model
+        hyperparams_list.append(hyperparams)
+    
+    return hyperparams_list
 
 PROJECT_DIR = Path("/home/user/projects/CW-pipeline")
 os.chdir(PROJECT_DIR)
@@ -39,21 +54,23 @@ class Tasks:
             
             DatasetSettings(features, target_class, pipeline_type, id).setup()
     
-    def _model_define(model_name: str = "resnet50", op_type: str = "train"): 
+    def _model_settings(id, experiment_name, target_class, model_name: str = "resnet50", op_type: str = "train"): 
         from airflow_utils.nn_models_init import dataloaders_define
           
         with open(f"training_metadata/hyperparams/hyperparams_{model_name}.json", 'r') as f:
             hyperparams = json.load(f)
                 
-        def _run_model(experiment_name, target_class):
+        def _run():
+            import torch
             from airflow_utils.nn_models_init import train_test__model, SkinClassifier
+            from training_metadata.config import StaticCFG, get_criterion
             
             if hyperparams["run_model"] == False:
                 return print(f"Model {model_name} has been passed...")
             
             print(f"Applying hyperparameters for {model_name}: lr={hyperparams['lr']}, epochs={hyperparams['epochs']}, batch_size={hyperparams['batch_size']}, dropout={hyperparams['dropout']}...")
             
-            datasets = torch.load(f"compressed/datasets.pt", map_location=torch.device("cuda"), weights_only=False)
+            datasets = torch.load(f"compressed/{id}__datasets.pt", map_location=torch.device("cuda"), weights_only=False)
             print(f"Datasets for {model_name} are loaded. Proceeding to the next stage...")
             
             dataloaders = dataloaders_define(hyperparams, datasets["train"], datasets["val"], datasets["test"])
@@ -70,9 +87,9 @@ class Tasks:
             match model_name:
                 case "resnet50":
                     features_num = StaticCFG.MODEL1.fc.in_features          # 2048
-                case "densenet201":
+                case "densenet121":
                     features_num = StaticCFG.MODEL2.classifier.in_features  # 1920
-                case "efficientnet_v2_l":
+                case "efficientnet_b0":
                     features_num = StaticCFG.MODEL3.classifier[-1].in_features  # 1280
             
             if op_type == "train":
@@ -107,7 +124,7 @@ class Tasks:
             
             print(f"Model {model_name} {op_type}ing is finished.")
         
-        return _run_model
+        _run()
                 
 dag = DAG(
     dag_id="Learning_Pipeline",
@@ -119,7 +136,7 @@ dag = DAG(
         "hyperparams": Param({f"model_{num+1}":params for num, params in enumerate(return_params_template())}, type="object", title="Setting model parms"),
         "target_class": Param("dx_df", type="string", title="Target class"),
         "pipeline_type": Param("IMAGE_CLASS", type="string", title="Pipeline type"),
-        "features": Param(StaticCFG.CLASSES, type="array", title="Training features"),
+        "features": Param(["dx_akiec", "dx_bcc", "dx_mel", "dx_nv", "dx_scc", "dx_sk", "dx_pbk", "dx_vasc", "dx_df", "dx_bkl"], type="array", title="Training features"),
         "experiment_name": Param("experiment_1", type="string", title="Experiment name"),
         "prepare_data": Param(True, type="boolean", title="Prepare data"),
         "dataset_id": Param(0, type="integer", title="Dataset ID")
@@ -149,10 +166,12 @@ PrepareDatasets = PythonOperator(
 
 TrainResnet50 = PythonOperator(
     task_id="train_resnet50",
-    python_callable=Tasks._model_define("resnet50"),
+    python_callable=Tasks._model_settings,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
+        "model_name": "resnet50",
+        "op_type": "train",
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
@@ -161,34 +180,40 @@ TrainResnet50 = PythonOperator(
 
 TestResnet50 = PythonOperator(
     task_id="test_resnet50",
-    python_callable=Tasks._model_define("resnet50", op_type="test"),
+    python_callable=Tasks._model_settings,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
+        "model_name": "resnet50",
+        "op_type": "test",
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
-TrainDensenet201 = PythonOperator(
-    task_id="train_densenet201",
-    python_callable=Tasks._model_define("densenet201"),
+TrainDensenet121 = PythonOperator(
+    task_id="train_densenet121",
+    python_callable=Tasks._model_settings,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
+        "model_name": "densenet121",
+        "op_type": "train",
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
     }
 )
 
-TestDensenet201 = PythonOperator(
-    task_id="test_densenet201",
-    python_callable=Tasks._model_define("densenet201", op_type="test"),
+TestDensenet121 = PythonOperator(
+    task_id="test_densenet121",
+    python_callable=Tasks._model_settings,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
+        "model_name": "densenet121",
+        "op_type": "test",
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
@@ -197,10 +222,12 @@ TestDensenet201 = PythonOperator(
 
 TrainEfficientnet = PythonOperator(
     task_id="train_efficientnet",
-    python_callable=Tasks._model_define("efficientnet_v2_l"),
+    python_callable=Tasks._model_settings,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
+        "model_name": "efficientnet_b0",
+        "op_type": "train",
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
@@ -209,10 +236,12 @@ TrainEfficientnet = PythonOperator(
 
 TestEfficientnet = PythonOperator(
     task_id="test_efficientnet",
-    python_callable=Tasks._model_define("efficientnet_v2_l", op_type="test"),
+    python_callable=Tasks._model_settings,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
     op_kwargs={
+        "model_name": "efficientnet_b0",
+        "op_type": "test",
         "experiment_name": "{{ dag_run.conf.get('experiment_name', params.experiment_name) }}",
         "target_class": "{{ dag_run.conf.get('target_class', params.target_class) }}",
         "id": "{{ dag_run.conf.get('dataset_id', params.dataset_id) }}"
@@ -236,10 +265,6 @@ Tunnel = EmptyOperator(
 
 IfSetup >> [SaveHyperparams, PrepareDatasets] >> Tunnel
 
-Tunnel >> TrainResnet50 >> TrainDensenet201 >> TrainEfficientnet
-
-TrainEfficientnet >> TestResnet50 >> TestDensenet201 >> TestEfficientnet
+Tunnel >> TrainResnet50 >> TestResnet50 >> TrainDensenet121 >> TestDensenet121 >> TrainEfficientnet >> TestEfficientnet
 
 # _________________________________________________________________________________ #
-
-print(f"DAG {dag.dag_id} has been defined with tasks: save_hyperparams, prepare_datasets, train_resnet50, train_densenet201, train_efficientnet, test_resnet50, test_densenet201, test_efficientnet.")

@@ -27,9 +27,9 @@ class SkinClassifier(LightningModule):
         match model_name:
             case "resnet50":
                 self.backbone = SkinClassifier.__removing_head(StaticCFG.MODEL1)
-            case "densenet201":
+            case "densenet121":
                 self.backbone = SkinClassifier.__removing_head(StaticCFG.MODEL2)
-            case "efficientnet_v2_l":
+            case "efficientnet_b0":
                 self.backbone = SkinClassifier.__removing_head(StaticCFG.MODEL3)    
                 
         self.head = SkinClassifier.Head(in_features=in_features)
@@ -103,6 +103,7 @@ class SkinClassifier(LightningModule):
         self.val_prec_metrics["TP"] += tp
         self.val_prec_metrics["FN"] += fn
         self.val_prec_metrics["FP"] += fp
+        self.val_prec_metrics["TN"] += tn
         
         if batch_idx % BATCH_NUM_LOG == 0:
             print(f"[val] batch={batch_idx} val_loss={loss.item()}")
@@ -121,6 +122,7 @@ class SkinClassifier(LightningModule):
         self.test_prec_metrics["TP"] += tp
         self.test_prec_metrics["FN"] += fn
         self.test_prec_metrics["FP"] += fp
+        self.test_prec_metrics["TN"] += tn
         
         if batch_idx % BATCH_NUM_LOG == 0:  
             print(f"[test] batch={batch_idx} test_loss={loss.item()}")
@@ -136,6 +138,7 @@ class SkinClassifier(LightningModule):
         self.val_prec_metrics["TP"] = 0
         self.val_prec_metrics["FN"] = 0
         self.val_prec_metrics["FP"] = 0
+        self.val_prec_metrics["TN"] = 0
         
         self.val_acc_metrics.reset()
         
@@ -145,6 +148,7 @@ class SkinClassifier(LightningModule):
         self.test_prec_metrics["TP"] = 0
         self.test_prec_metrics["FN"] = 0
         self.test_prec_metrics["FP"] = 0
+        self.test_prec_metrics["TN"] = 0
         
         self.test_acc_metrics.reset()
     
@@ -152,42 +156,38 @@ class SkinClassifier(LightningModule):
         print(f"__________Train Epoch №{self.current_epoch} Finished__________")
     
     def on_validation_epoch_end(self):
-        val_recall = (self.val_prec_metrics["TP"] / (self.val_prec_metrics["TP"] + self.val_prec_metrics["FN"]) 
+        val_specificity = (self.val_prec_metrics["TN"] / (self.val_prec_metrics["TN"] + self.val_prec_metrics["FP"])
+                         if (self.val_prec_metrics["TN"] + self.val_prec_metrics["FP"]) > 0 else 0.0)
+        val_sensitivity = (self.val_prec_metrics["TP"] / (self.val_prec_metrics["TP"] + self.val_prec_metrics["FN"]) 
                       if (self.val_prec_metrics["TP"] + self.val_prec_metrics["FN"]) > 0 else 0.0)
-        
-        val_precision = (self.val_prec_metrics["TP"] / (self.val_prec_metrics["TP"] + self.val_prec_metrics["FP"])
-                         if (self.val_prec_metrics["TP"] + self.val_prec_metrics["FP"]) > 0 else 0.0)
-        
-        val_f1 = self.__count_f1(val_precision, val_recall)
-        
+        val_balanced_accuracy = (val_sensitivity + val_specificity) / 2
+                
         val_acc = self.val_acc_metrics.compute().item()
         
-        print(f"[val] val_acc={val_acc}, val_recall={val_recall}, val_precision={val_precision}, val_f1={val_f1}")
+        print(f"[val] val_acc={val_acc}, val_specificity={val_specificity}, val_sensitivity={val_sensitivity}, val_balanced_accuracy={val_balanced_accuracy}")
         
         self.log("val_acc", val_acc, prog_bar=True, logger=True)
-        self.log("val_recall", val_recall, prog_bar=True, logger=True)
-        self.log("val_precision", val_precision, prog_bar=True, logger=True)
-        self.log("val_f1", val_f1, prog_bar=True, logger=True)  
+        self.log("val_specificity", val_specificity, prog_bar=True, logger=True)
+        self.log("val_sensitivity", val_sensitivity, prog_bar=True, logger=True)
+        self.log("val_balanced_accuracy", val_balanced_accuracy, prog_bar=True, logger=True)  
         
         print(f"__________Validation Epoch №{self.current_epoch} Finished__________")
     
     def on_test_epoch_end(self):
-        test_recall = (self.test_prec_metrics["TP"] / (self.test_prec_metrics["TP"] + self.test_prec_metrics["FN"]) 
-                       if (self.test_prec_metrics["TP"] + self.test_prec_metrics["FN"]) > 0 else 0.0)
-        
-        test_precision = (self.test_prec_metrics["TP"] / (self.test_prec_metrics["TP"] + self.test_prec_metrics["FP"])
-                         if (self.test_prec_metrics["TP"] + self.test_prec_metrics["FP"]) > 0 else 0.0)
-        
-        test_f1 = self.__count_f1(test_precision, test_recall)
-        
+        test_specificity = (self.test_prec_metrics["TN"] / (self.test_prec_metrics["TN"] + self.test_prec_metrics["FP"])
+                         if (self.test_prec_metrics["TN"] + self.test_prec_metrics["FP"]) > 0 else 0.0)
+        test_sensitivity = (self.test_prec_metrics["TP"] / (self.test_prec_metrics["TP"] + self.test_prec_metrics["FN"]) 
+                      if (self.test_prec_metrics["TP"] + self.test_prec_metrics["FN"]) > 0 else 0.0)
+        test_balanced_accuracy = (test_sensitivity + test_specificity) / 2
+                
         test_acc = self.test_acc_metrics.compute().item()
         
-        print(f"[test] test_acc={test_acc}, test_recall={test_recall}, test_precision={test_precision}, test_f1={test_f1}")
+        print(f"[test] test_acc={test_acc}, test_specificity={test_specificity}, test_sensitivity={test_sensitivity}, test_balanced_accuracy={test_balanced_accuracy}")
         
         self.log("test_acc", test_acc, prog_bar=True, logger=True)
-        self.log("test_recall", test_recall, prog_bar=True, logger=True)
-        self.log("test_precision", test_precision, prog_bar=True, logger=True)
-        self.log("test_f1", test_f1, prog_bar=True, logger=True)    
+        self.log("test_specificity", test_specificity, prog_bar=True, logger=True)
+        self.log("test_sensitivity", test_sensitivity, prog_bar=True, logger=True)
+        self.log("test_balanced_accuracy", test_balanced_accuracy, prog_bar=True, logger=True)    
         
         print(f"__________Test Epoch №{self.current_epoch} Finished__________")
 
@@ -220,7 +220,7 @@ def train_test__model(model, dataloaders, hyperparams, target_class, experiment_
     checkpoint_callback = ModelCheckpoint(
         dirpath=f"training_metadata/checkpoints/{experiment_name}",
         filename=f"{model.model_name}__{target_class}",
-        monitor="val_f1",
+        monitor="val_sensitivity",
         mode="max",
         save_top_k=1,
     ) if op_type == "train" else None

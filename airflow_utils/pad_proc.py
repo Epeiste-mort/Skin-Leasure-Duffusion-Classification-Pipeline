@@ -48,7 +48,8 @@ class PAD_UFES():
         df_size = int(df_size)
         
         if len(self.metadata) < df_size:
-            raise ValueError(f"df_size должен быть меньше чем {len(self.metadata)}")
+            df_size = len(self.metadata)
+            print(f"Using max available size - {df_size}, since df_size is greater than the total dataset size...")
         else:
             self.metadata = (
                 self.metadata

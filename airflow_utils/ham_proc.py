@@ -27,7 +27,8 @@ class HAM():
         print(f"Metadata shape: {self.metadata.shape}...")
         
         if len(self.metadata) < df_size:
-            raise ValueError(f"df_size должен быть меньше чем {self.metadata.shape[0]}")
+            df_size = len(self.metadata)
+            print(f"Using max available size - {df_size}, since df_size is greater than the total dataset size...")
         else:
             proc_metadata = (
                 self.metadata
