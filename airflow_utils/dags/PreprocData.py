@@ -131,7 +131,7 @@ MergeProcessor = PythonOperator(
     task_id="merge_datasets",
     python_callable=Tasks._merge_task,
     dag=dag,
-    trigger_rule=TriggerRule.ALL_DONE_MIN_ONE_SUCCESS
+    trigger_rule=TriggerRule.NONE_FAILED
 )
 
 IfAugment = ShortCircuitOperator(

@@ -87,8 +87,14 @@ class Merger():
     
     def __delete(self):
         for dataset_meta in self.df_dict.values():
-            os.remove(dataset_meta[1])
-            print(f"Dataset {dataset_meta[1]} deleted successfully...")
+            if dataset_meta is None:
+                continue
+            try:
+                os.remove(dataset_meta[1])
+                print(f"Dataset {dataset_meta[1]} deleted successfully...")
+            except Exception as e:
+                print(f"Dataset {dataset_meta[1]} not found or already deleted. Skipping... Error: {e}")
+                continue
 
     def run(self):
         self.__load_datasets()

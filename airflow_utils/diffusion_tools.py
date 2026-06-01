@@ -4,6 +4,8 @@ from glob import glob
 from diffusion_pipe.ddpm_demo import DiffusionWrapper, DDPM as DDPMModel
 from diffusion_pipe import ddpm_demo
 
+DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
 class DiffusionBase():
     def __init__(self):
         self.epochs = 300
@@ -13,7 +15,12 @@ class DiffusionBase():
         self.model = None
     
     def set_model(self):
-        return DDPMModel(unet_config=self.params, original_elbo_weight=0.0, l_simple_weight=1.0, loss_type='l2')
+        return DDPMModel(
+            unet_config=self.params, 
+            original_elbo_weight=0.0, 
+            l_simple_weight=1.0, 
+            loss_type='l2'
+            ).to(DEVICE)
     
     @torch.no_grad()
     def img2img_step(self, init_img, strength=0.3, noise=None, return_intermediates=False):
@@ -59,7 +66,8 @@ class DiffusionBase():
             original_elbo_weight=0.0,
             l_simple_weight=1.0,
             loss_type='l2'
-        )
+        ).to(DEVICE)
+        
         print(f"Model loaded successfully from {resolved_path}...")
     
     def __image_transform(self, data):
@@ -72,18 +80,21 @@ class DiffusionBase():
         
         transf_fn = lambda data: torch.stack([transform(x) for x in data])
         
-        return transf_fn(data=data)
+        return transf_fn(data)
     
-    def data_unload(self, dataset_id, diff_class):
+    def data_unload(self, dataset_id_path, diff_class):
         tanh_squeezing = lambda x: (x * 2) - 1
         
-        if dataset_id != 0:
-            dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{dataset_id}__merged_train.pt', weights_only=False)
+        dts_path, dts_id = dataset_id_path.split("/")
+        dts_id = int(dts_id)
+        
+        if dts_id != 0:
+            dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{dts_path}/{dts_id}__merged_train.pt', weights_only=False)
             
             class_to_diffuse = list(set(dataset.columns).intersection([diff_class]))
             class_to_diffuse = class_to_diffuse[0]
             
-            print(f"Diffusing class '{class_to_diffuse}' from dataset with id {dataset_id}...")
+            print(f"Diffusing class '{class_to_diffuse}' from dataset with id {dts_id}...")
             
             data_to_diffuse = tanh_squeezing(self.__image_transform(dataset[dataset[class_to_diffuse] == 1]['y'].values))
         else:
@@ -93,14 +104,34 @@ class DiffusionBase():
             else:
                 raise AttributeError("Neither 'dataset_id' nor 'self.dataset_path' are defined...")
         
-        return data_to_diffuse
+        del dataset
+        return data_to_diffuse.to(DEVICE)
     
-    def setup_fit_trainer(self, model, model_name: str, data_loader: DataLoader):
-        logger = pl.loggers.TensorBoardLogger("/home/user/projects/CW-pipeline/diffusion_pipe/ddpm_logs", name="experiment_" + model_name)
-
+    def setup_fit_trainer(self, model, model_name: str, diff_class: str, train_loader: DataLoader, val_loader: DataLoader):
+        model_home = f"/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints/{diff_class}"
+        
+        os.makedirs(model_home, exist_ok=True)
+        
+        with open(os.path.join(model_home, f"hyperparams_{model_name}.json"), "w") as f:
+            json.dump(self.params, f, indent=4)
+        
+        logger = pl.loggers.TensorBoardLogger(
+            save_dir="/home/user/projects/CW-pipeline/diffusion_pipe/ddpm_logs", 
+            name="experiment_" + diff_class,
+            version=model_name
+        )
+        
+        early_stopping = EarlyStopping(
+            monitor="val/loss_simple",
+            patience=30,
+            min_delta=1e-4,
+            mode="min",
+            verbose=True
+        )
+        
         checkpoint = ModelCheckpoint(  # Сохранение нескольких весов модели
             monitor="train/loss_epoch",
-            dirpath=f"/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints",  # Путь для сохранения модели
+            dirpath=f"/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints/{diff_class}",  # Путь для сохранения модели
             filename=model_name,
             enable_version_counter=True,  # Не затираем старые веса!
             # auto_insert_metric_name=True, # Сохраняем метрики в названии модели
@@ -115,10 +146,10 @@ class DiffusionBase():
             log_every_n_steps=1,
             enable_checkpointing=True,
             default_root_dir="/home/user/projects/CW-pipeline/diffusion_pipe",
-            callbacks=[checkpoint]
+            callbacks=[checkpoint, early_stopping]
         )
 
-        trainer.fit(model, train_dataloaders=data_loader)
+        trainer.fit(model, train_dataloaders=train_loader, val_dataloaders=val_loader)
         
         return model 
 
@@ -163,7 +194,6 @@ def sample(model, model_name, dataset_id, num_samples=1):
         img = changing_format(intermediates[i][0])
         
         Image.fromarray((img * 255).astype(np.uint8)).save(f"{INTER_SAVING_PATH}/intermediate_{i}.png")
-
 
 def load_img_for_ddpm(path, image_size):
     transform = T.Compose([
