@@ -1,5 +1,6 @@
 from airflow import DAG
 from airflow.operators.python import PythonOperator
+from airflow.operators.python import ShortCircuitOperator
 from airflow.operators.bash import BashOperator
 import os
 from pathlib import Path
@@ -7,10 +8,13 @@ from datetime import datetime
 from airflow.models.param import Param
 from airflow.utils.trigger_rule import TriggerRule
 import ast
+import json
+from typing import Union
+import re
 
 def return_params_template():
     UNET_PARAMS = {
-        'image_size': 64,
+        'image_size': 128,
         'in_channels': 3,
         'model_channels': 64,
         'out_channels': 3,
@@ -40,102 +44,60 @@ class Tasks:
         hyperparams: dict, 
         epochs: int, 
         batch_size: int, 
-        dataset_id: int,
+        dataset_info: Union[int, str],
         dataset_comb: list, 
-        diff_class: str, 
-        dataset_path: str = None):
+        diff_class: str
+        ):
         
-        from airflow_utils.diffusion_tools import DiffusionBase, ImageOnlyDataset
-        from torch.utils.data import DataLoader, random_split
+        from airflow_utils.diffusion_tools import DiffusionBase, diffuse_frame
+
+        MODELS_DIR = "/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints"
+        DATASETS_PATH = "/home/user/projects/CW-pipeline/compressed"
+
+        dataset_info_str = str(dataset_info).strip()
+        is_int = bool(re.fullmatch(r"[+-]?\d+", dataset_info_str))
+        dataset_id = int(dataset_info_str) if is_int else 0
         
         dataset_comb = set(ast.literal_eval(dataset_comb))
-        dataset_id = int(dataset_id)
         hyperparams = ast.literal_eval(hyperparams)
         batch_size = int(batch_size)
-        diff_class = str(diff_class)
-        model_name = str(model_name)
-        dataset_path = str(dataset_path)
         epochs = int(epochs)
-        
-        MODELS_DIR = "/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints"
         
         diff_base = DiffusionBase()
         diff_base.params = hyperparams
-        diff_base.dataset_path = dataset_path
-        diff_base.epochs = epochs
         
-        if dataset_comb == {"HAM", "ISIC", "PAD"}:
-            dataset_comb = "HAM_ISIC_PAD"
-        elif dataset_comb == {"HAM", "PAD"}:
-            dataset_comb = "HAM_PAD"
-        elif dataset_comb == {"ISIC", "PAD"}:
-            dataset_comb = "ISIC_PAD"
-        
-        if dataset_path is None or dataset_path == "default_path":
-            print(f"No dataset path provided. Using data combination: {dataset_comb}. Using default path for dataset_id: {dataset_id}")
+        if is_int:
+            if "None" not in dataset_comb:
+                if dataset_comb == {"HAM", "ISIC", "PAD"}:
+                    dataset_comb = "HAM_ISIC_PAD"
+                elif dataset_comb == {"HAM", "PAD"}:
+                    dataset_comb = "HAM_PAD"
+                elif dataset_comb == {"ISIC", "PAD"}:
+                    dataset_comb = "ISIC_PAD"
             
-            dataset_id_path = f"{dataset_comb}/{dataset_id}"
+            dataset_path = os.path.join(DATASETS_PATH, dataset_comb, f"{dataset_id}.pt")
             
-            data_to_diffuse = diff_base.data_unload(dataset_id_path, diff_class=diff_class)
-        
-            full_dataset = ImageOnlyDataset(data_to_diffuse)
-            
-            if len(full_dataset) < 2:
-                raise ValueError("data_to_diffuse must contain at least 2 images to split into train/val")
-            
-            val_size = max(1, int(0.1 * len(full_dataset)))
-            train_size = len(full_dataset) - val_size
-
-            train_dataset, val_dataset = random_split(full_dataset, [train_size, val_size])
-
-            train_loader = DataLoader(
-                train_dataset,
-                batch_size=batch_size,
-                shuffle=True,
-                num_workers=0
-                )
-            
-            val_loader = DataLoader(
-                val_dataset,
-                batch_size=batch_size,
-                shuffle=False,
-                num_workers=0
-                )
-            
-            diff_base.model = diff_base.set_model()
-            
-            diff_base.setup_fit_trainer(
-                model=diff_base.model, 
-                model_name=model_name, 
+            diffuse_frame(
+                dataset_path_base=dataset_path,
+                diff_base=diff_base,
                 diff_class=diff_class,
-                train_loader=train_loader,
-                val_loader=val_loader
-                )
+                batch_size=batch_size,
+                model_name=model_name
+            )
+            
         else:
-            print("Dataset path provided:", dataset_path)
-            data_to_diffuse  = diff_base.data_unload(0, diff_class="normal_skin")
-
-            full_dataset = ImageOnlyDataset(data_to_diffuse)
+            dataset_path = os.path.join(DATASETS_PATH, f"{dataset_info_str}.pt")  
+        
+            diff_base.dataset_path = dataset_path
+            diff_base.epochs = epochs
             
-            if len(full_dataset) < 2:
-                raise ValueError("data_to_diffuse must contain at least 2 images to split into train/val")
-            
-            val_size = max(1, int(0.1 * len(full_dataset)))
-            train_size = len(full_dataset) - val_size
-
-            train_dataset, val_dataset = random_split(full_dataset, [train_size, val_size])
-
-            train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
-            val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
-            
-            diff_base.model = diff_base.set_model()
-            diff_base.setup_fit_trainer(
-                model=diff_base.model, 
-                model_name=model_name, 
-                diff_class="normal_skin",
-                train_loader=train_loader,
-                val_loader=val_loader
-                )
+            diffuse_frame(
+                dataset_path_base=dataset_path,
+                diff_base=diff_base,
+                diff_class=diff_class,
+                batch_size=batch_size,
+                model_name=model_name
+            )
         
         ti.xcom_push(key="model_path", value=os.path.join(MODELS_DIR, diff_class, f"{model_name}.ckpt"))
             
@@ -143,12 +105,11 @@ class Tasks:
         ti,
         model_name: str,
         hyperparams: dict, 
-        dataset_id: int, 
-        num_samples: int, 
-        dataset_path: str = None
+        num_samples: int,
+        diff_class: str,
         ):
         
-        from airflow_utils.diffusion_tools import DiffusionBase, sample # избегаем тяжелых импортов при загрузке DAG
+        from airflow_utils.diffusion_tools import DiffusionBase, sample 
         
         model_path = ti.xcom_pull(
             task_ids="train_diffusion_model",
@@ -157,24 +118,43 @@ class Tasks:
         
         print("Model path for sampling:", model_path)
         
-        dataset_id = int(dataset_id)    
         num_samples = int(num_samples)
         hyperparams = ast.literal_eval(hyperparams)
         
         diff_base = DiffusionBase()
         diff_base.params = hyperparams
-        diff_base.dataset_path = dataset_path
         
-        if dataset_path is None or dataset_path == "default_path":            
-            diff_base.load_model(model_path)
-            
-            sample(diff_base.model, model_name, dataset_id, num_samples=num_samples)
-        else:
-            model_name = "normal_skin"
-            
-            diff_base.load_model(model_path)
-            
-            sample(diff_base.model, model_name, dataset_id, num_samples=num_samples)
+        diff_base.load_model(model_path)
+        
+        sample(diff_base.model, model_name, diff_class, num_samples=num_samples)
+        
+    def _fine_tune(
+        base_model: str,
+        model_name: str,
+        hyperparams: dict, 
+        epochs: int, 
+        batch_size: int, 
+        dataset_id: int,
+        dataset_comb: list, 
+        diff_class: str, 
+        ):
+        
+        from airflow_utils.diffusion_tools import DiffusionBase
+        
+        dataset_comb = set(ast.literal_eval(dataset_comb))
+        dataset_id = int(dataset_id)
+        hyperparams = ast.literal_eval(hyperparams)
+        batch_size = int(batch_size)
+        epochs = int(epochs)
+        
+        MODELS_DIR = "/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints"
+        
+        diff_base = DiffusionBase()
+    
+        with open(os.path.join(MODELS_DIR, f"{base_model}.ckpt"), "rb") as f: # !!!!
+            base_params = json.load(f)  # !!!
+     
+        diff_base = diff_base.load_model(os.path.join(MODELS_DIR, f"{base_model}.ckpt"))
             
 dag = DAG(
     dag_id="Diffusion",
@@ -183,15 +163,16 @@ dag = DAG(
     catchup=False,
     max_active_runs=1,
     params={
+        "fine_tune": Param(default=False, type="boolean"),
+        "train_diffusion": Param(default=True, type="boolean"),
         "model_name": Param(default="diffusion_model", type="string"),
-        "hyperparams": Param(default=return_params_template(), type="object"),
-        "epochs": Param(default=100, type="integer"),
-        "batch_size": Param(default=16, type="integer"),
-        "dataset_combination": Param(examples=["HAM", "PAD", "ISIC"], type="array"),
-        "dataset_id": Param(default=0, type="integer"),
-        "dataset_path": Param(default="default_path", type="string"),
-        "diff_class": Param(default="dx_df", type="string"),
-        "num_samples": Param(default=5, type="integer"),
+        "dataset_combination": Param(examples=["HAM", "PAD", "ISIC", "None"], type="array"),
+        "dataset_info": Param(default=0, type="string"),
+        "diff_class": Param(default="default_class", type="string"),
+        "hyperparams": Param(default=return_params_template(), type="object", section="Diffusion training options"),
+        "epochs": Param(default=100, type="integer", section="Diffusion training options"),
+        "batch_size": Param(default=16, type="integer", section="Diffusion training options"),
+        "num_samples": Param(default=5, type="integer", section="Diffusion training options")
     }
 )
 
@@ -204,11 +185,17 @@ DiffuseModel = PythonOperator(
         "hyperparams": "{{ params.hyperparams }}",
         "batch_size": "{{ params.batch_size }}",
         "dataset_comb": "{{ params.dataset_combination }}",
-        "dataset_id": "{{ params.dataset_id }}",
+        "dataset_info": "{{ params.dataset_info }}",
         "diff_class": "{{ params.diff_class }}",
-        "dataset_path": "{{ params.dataset_path }}",
         "epochs": "{{ params.epochs }}"
     }
+)
+
+IfTrain = ShortCircuitOperator(
+    task_id="if_train",
+    python_callable=Tasks.if_run,
+    op_kwargs={"flag": "train_diffusion"},
+    dag=dag
 )
 
 SampleDiffusion = PythonOperator(
@@ -219,19 +206,24 @@ SampleDiffusion = PythonOperator(
     op_kwargs={
         "model_name": "{{ params.model_name }}",
         "num_samples": "{{ params.num_samples }}",
-        "dataset_id": "{{ params.dataset_id }}",
+        "diff_class": "{{ params.diff_class }}",
         "hyperparams": "{{ params.hyperparams }}"
     }
 )
 
-# MonitorDiffusion = BashOperator(
-#     task_id="monitor_diffusion",
-#     bash_command=(
-#         "lsof -ti :6006 | xargs -r kill -9;"
-#         "tensorboard --logdir /home/user/projects/CW-pipeline/diffusion_pipe/ddpm_logs/experiment_{{ params.diff_class }} --port 6006"
-#         ),
-#     dag=dag,
-# )
+IfFineTune = ShortCircuitOperator(
+    task_id="if_fine_tune",
+    python_callable=Tasks.if_run,
+    op_kwargs={"flag": "fine_tune"},
+    dag=dag
+)
 
-DiffuseModel >> SampleDiffusion
-# MonitorDiffusion
+FineTune = PythonOperator(
+    task_id="fine_tune",
+    python_callable=Tasks._fine_tune,
+    dag=dag
+)
+
+IfTrain >> DiffuseModel >> SampleDiffusion
+
+IfFineTune >> FineTune

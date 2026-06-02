@@ -1,5 +1,4 @@
 from imports import *
-from glob import glob
 
 from diffusion_pipe.ddpm_demo import DiffusionWrapper, DDPM as DDPMModel
 from diffusion_pipe import ddpm_demo
@@ -84,11 +83,11 @@ class DiffusionBase():
     
     def data_unload(self, dataset_id_path, diff_class):
         tanh_squeezing = lambda x: (x * 2) - 1
-        
-        dts_path, dts_id = dataset_id_path.split("/")
-        dts_id = int(dts_id)
-        
-        if dts_id != 0:
+                
+        if dataset_id_path != 0:
+            dts_path, dts_id = dataset_id_path.split("/")  
+            dts_id = int(dts_id)
+            
             dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{dts_path}/{dts_id}__merged_train.pt', weights_only=False)
             
             class_to_diffuse = list(set(dataset.columns).intersection([diff_class]))
@@ -98,9 +97,11 @@ class DiffusionBase():
             
             data_to_diffuse = tanh_squeezing(self.__image_transform(dataset[dataset[class_to_diffuse] == 1]['y'].values))
         else:
+            dts_path, dts_id = None, 0
+            
             if self.dataset_path:
-                dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{self.dataset_path}', weights_only=False)
-                data_to_diffuse = tanh_squeezing(self.__image_transform(dataset.values))
+                dataset = torch.load(f'{self.dataset_path}', weights_only=False)
+                data_to_diffuse = tanh_squeezing(self.__image_transform(dataset))
             else:
                 raise AttributeError("Neither 'dataset_id' nor 'self.dataset_path' are defined...")
         
@@ -208,3 +209,79 @@ def load_img_for_ddpm(path, image_size):
     x = x.unsqueeze(0)       # [C, H, W] -> [1, C, H, W]
 
     return x
+
+def diffuse_frame(
+    dataset_path_base: Union[str, list],
+    diff_base: DiffusionBase,
+    diff_class: str,
+    batch_size: int,
+    model_name: str
+):
+        
+    match isinstance(dataset_path_base, str):
+        case True:
+            print("Dataset path provided:", dataset_path_base)
+            
+            data_to_diffuse  = diff_base.data_unload(0, diff_class=diff_class)
+                    
+            full_dataset = ImageOnlyDataset(data_to_diffuse)
+            
+            if len(full_dataset) < 2:
+                raise ValueError("data_to_diffuse must contain at least 2 images to split into train/val")
+            
+            val_size = max(1, int(0.1 * len(full_dataset)))
+            train_size = len(full_dataset) - val_size
+
+            train_dataset, val_dataset = random_split(full_dataset, [train_size, val_size])
+
+            train_loader = DataLoader(train_dataset, batch_size=batch_size, shuffle=True, num_workers=0)
+            val_loader = DataLoader(val_dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+            
+            diff_base.model = diff_base.set_model()
+            diff_base.setup_fit_trainer(
+                model=diff_base.model, 
+                model_name=model_name, 
+                diff_class=diff_class,
+                train_loader=train_loader,
+                val_loader=val_loader
+            ) 
+        case False:       
+            print(f"No dataset path provided. Using default data path: {dataset_path_base}...")
+                    
+            data_to_diffuse = diff_base.data_unload(dataset_path_base, diff_class=diff_class)
+        
+            full_dataset = ImageOnlyDataset(data_to_diffuse)
+            
+            if len(full_dataset) < 2:
+                raise ValueError("data_to_diffuse must contain at least 2 images to split into train/val")
+            
+            val_size = max(1, int(0.1 * len(full_dataset)))
+            train_size = len(full_dataset) - val_size
+
+            train_dataset, val_dataset = random_split(full_dataset, [train_size, val_size])
+
+            train_loader = DataLoader(
+                train_dataset,
+                batch_size=batch_size,
+                shuffle=True,
+                num_workers=0
+            )
+            
+            val_loader = DataLoader(
+                val_dataset,
+                batch_size=batch_size,
+                shuffle=False,
+                num_workers=0
+            )
+            
+            diff_base.model = diff_base.set_model()
+            
+            diff_base.setup_fit_trainer(
+                model=diff_base.model, 
+                model_name=model_name, 
+                diff_class=diff_class,
+                train_loader=train_loader,
+                val_loader=val_loader
+            )
+    
+        
