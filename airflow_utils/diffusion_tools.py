@@ -1,4 +1,5 @@
 from imports import *
+from PIL import ImageOps
 
 from diffusion_pipe.ddpm_demo import DiffusionWrapper, DDPM as DDPMModel
 from diffusion_pipe import ddpm_demo
@@ -81,24 +82,29 @@ class DiffusionBase():
         
         return transf_fn(data)
     
-    def data_unload(self, dataset_id_path, diff_class):
+    def data_unload(self, dataset_id_path, diff_class, dataset_comb: list = ["None"]):
         tanh_squeezing = lambda x: (x * 2) - 1
                 
+        dataset_comb = set(ast.literal_eval(dataset_comb))
+                
+        if "None" not in dataset_comb:
+            if dataset_comb == {"HAM", "ISIC", "PAD"}:
+                dataset_comb = "HAM_ISIC_PAD"
+            elif dataset_comb == {"HAM", "PAD"}:
+                dataset_comb = "HAM_PAD"
+            elif dataset_comb == {"ISIC", "PAD"}:
+                dataset_comb = "ISIC_PAD"
+                
         if dataset_id_path != 0:
-            dts_path, dts_id = dataset_id_path.split("/")  
-            dts_id = int(dts_id)
-            
-            dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{dts_path}/{dts_id}__merged_train.pt', weights_only=False)
+            dataset = torch.load(f'/home/user/projects/CW-pipeline/compressed/{dataset_comb}/{dataset_id_path}__merged_train.pt', weights_only=False)
             
             class_to_diffuse = list(set(dataset.columns).intersection([diff_class]))
             class_to_diffuse = class_to_diffuse[0]
             
-            print(f"Diffusing class '{class_to_diffuse}' from dataset with id {dts_id}...")
+            print(f"Diffusing class '{class_to_diffuse}' from dataset with id {dataset_id_path}...")
             
             data_to_diffuse = tanh_squeezing(self.__image_transform(dataset[dataset[class_to_diffuse] == 1]['y'].values))
         else:
-            dts_path, dts_id = None, 0
-            
             if self.dataset_path:
                 dataset = torch.load(f'{self.dataset_path}', weights_only=False)
                 data_to_diffuse = tanh_squeezing(self.__image_transform(dataset))
@@ -196,13 +202,27 @@ def sample(model, model_name, dataset_id, num_samples=1):
         
         Image.fromarray((img * 255).astype(np.uint8)).save(f"{INTER_SAVING_PATH}/intermediate_{i}.png")
 
-def load_img_for_ddpm(path, image_size):
-    transform = T.Compose([
-        T.Resize((image_size, image_size)),
-        T.ToTensor()
-    ])
+def load_img_for_ddpm(path, image_size, resize_mode: str = "pad", pad_color=(0, 0, 0)):
+    """Load image for DDPM with configurable resize behavior.
+
+    resize_mode:
+        - "pad": keep aspect ratio and pad to square (minimal geometric distortion)
+        - "crop": keep aspect ratio and center-crop to square
+        - "stretch": direct resize to square (can distort)
+    """
+    transform = T.ToTensor()
 
     img = Image.open(path).convert("RGB")
+    target = (image_size, image_size)
+
+    if resize_mode == "pad":
+        img = ImageOps.pad(img, target, method=Image.BICUBIC, color=pad_color)
+    elif resize_mode == "crop":
+        img = ImageOps.fit(img, target, method=Image.BICUBIC)
+    elif resize_mode == "stretch":
+        img = img.resize(target, Image.BICUBIC)
+    else:
+        raise ValueError("resize_mode must be one of: 'pad', 'crop', 'stretch'")
 
     x = transform(img)       # [C, H, W], значения [0, 1]
     x = x * 2.0 - 1.0        # [0, 1] -> [-1, 1]
@@ -212,12 +232,13 @@ def load_img_for_ddpm(path, image_size):
 
 def diffuse_frame(
     dataset_path_base: Union[str, list],
+    dataset_comb: set,
     diff_base: DiffusionBase,
     diff_class: str,
     batch_size: int,
     model_name: str
 ):
-        
+    
     match isinstance(dataset_path_base, str):
         case True:
             print("Dataset path provided:", dataset_path_base)
@@ -245,10 +266,10 @@ def diffuse_frame(
                 train_loader=train_loader,
                 val_loader=val_loader
             ) 
-        case False:       
-            print(f"No dataset path provided. Using default data path: {dataset_path_base}...")
-                    
-            data_to_diffuse = diff_base.data_unload(dataset_path_base, diff_class=diff_class)
+        case False:                   
+            print(f"No dataset path provided. Using default data path: {dataset_path_base}__merged_train.pt...")
+                
+            data_to_diffuse = diff_base.data_unload(dataset_path_base, diff_class=diff_class, dataset_comb=dataset_comb)
         
             full_dataset = ImageOnlyDataset(data_to_diffuse)
             
@@ -283,5 +304,3 @@ def diffuse_frame(
                 train_loader=train_loader,
                 val_loader=val_loader
             )
-    
-        

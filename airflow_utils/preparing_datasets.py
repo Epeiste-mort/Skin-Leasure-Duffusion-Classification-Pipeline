@@ -77,13 +77,22 @@ class SLesionDataset(Dataset):
            
     def __getitem__(self, idx):
         def img_shape_fix(targ):
+            # Backward compatibility: some saved rows keep y as [tensor].
+            if isinstance(targ, list):
+                if len(targ) == 0:
+                    raise ValueError("Empty list in y column; expected image tensor")
+                targ = targ[0]
+
+            if not isinstance(targ, torch.Tensor):
+                targ = torch.tensor(np.array(to_pil(targ)), dtype=torch.float32)
+
             img_shape = targ.shape
             
             if img_shape[0] == 4:
                 targ = targ[:3, :, :]
             elif len(img_shape) == 2 or img_shape[0] < 3:
                 targ = to_pil(targ)
-                targ = torch.tensor(np.array(targ.convert("RGB")))
+                targ = torch.tensor(np.array(targ.convert("RGB")), dtype=torch.float32).permute(2, 0, 1)
             return targ
         
         if self.pipeline_type == "IMAGE_GEN":

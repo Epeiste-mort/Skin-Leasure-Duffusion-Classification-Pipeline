@@ -216,7 +216,15 @@ def dataloaders_define(pipeline_config, train_dataset, val_dataset, test_dataset
     
     return {"val_dataloader": val_dataloader, "test_dataloader": test_dataloader, "train_dataloader": train_dataloader}
 
-def train_test__model(model, dataloaders, hyperparams, target_class, experiment_name: str = "experiment_1", op_type: str = "train"):
+def train_test__model(
+    id,
+    model, 
+    dataloaders, 
+    hyperparams, 
+    target_class, 
+    experiment_name: str = "experiment_1", 
+    op_type: str = "train"):
+    
     checkpoint_callback = ModelCheckpoint(
         dirpath=f"training_metadata/checkpoints/{experiment_name}",
         filename=f"{model.model_name}__{target_class}",
@@ -228,7 +236,7 @@ def train_test__model(model, dataloaders, hyperparams, target_class, experiment_
     logger = TensorBoardLogger(
         save_dir="training_metadata/lightning_logs",
         name=experiment_name,
-        version=f"{model.model_name}__{target_class}"
+        version=f"{id}__{model.model_name}_{target_class}"
     )
     
     trainer = Trainer(
