@@ -129,33 +129,45 @@ class Tasks:
         sample(diff_base.model, model_name, diff_class, num_samples=num_samples)
         
     def _fine_tune(
-        base_model: str,
-        model_name: str,
-        hyperparams: dict, 
+        ti,
+        base_model_name: str,
+        base_diff_class: str,
+        dataset_comb: list,
+        target_diff_class: str,
+        final_model_name: str,
         epochs: int, 
         batch_size: int, 
-        dataset_id: int,
-        dataset_comb: list, 
-        diff_class: str, 
+        dataset_info: Union[int, str],
         ):
         
-        from airflow_utils.diffusion_tools import DiffusionBase
+        from airflow_utils.diffusion_tools import DiffusionBase, diffuse_frame
         
-        dataset_comb = set(ast.literal_eval(dataset_comb))
-        dataset_id = int(dataset_id)
-        hyperparams = ast.literal_eval(hyperparams)
         batch_size = int(batch_size)
         epochs = int(epochs)
+        dataset_id = int(dataset_info)
         
         MODELS_DIR = "/home/user/projects/CW-pipeline/diffusion_pipe/checkpoints"
-        
+                    
         diff_base = DiffusionBase()
     
-        with open(os.path.join(MODELS_DIR, f"{base_model}.ckpt"), "rb") as f: # !!!!
-            base_params = json.load(f)  # !!!
-     
-        diff_base = diff_base.load_model(os.path.join(MODELS_DIR, f"{base_model}.ckpt"))
-            
+        with open(os.path.join(MODELS_DIR, base_diff_class, f"hyperparams_{base_model_name}.json"), "rb") as f: # !!!!
+            base_params = json.load(f) 
+
+        diff_base.params = base_params
+        diff_base.load_model(os.path.join(MODELS_DIR, base_diff_class, f"{base_model_name}.ckpt"))
+        diff_base.epochs = epochs
+               
+        diffuse_frame(
+            dataset_path_base=dataset_id,
+            dataset_comb=dataset_comb,
+            diff_base=diff_base,
+            diff_class=target_diff_class,
+            batch_size=batch_size,
+            model_name=final_model_name
+        )
+        
+        ti.xcom_push(key="model_path", value=os.path.join(MODELS_DIR, target_diff_class, f"{final_model_name}.ckpt"))
+         
 dag = DAG(
     dag_id="Diffusion",
     start_date=datetime(2024, 1, 1),
@@ -169,6 +181,8 @@ dag = DAG(
         "dataset_combination": Param(examples=["HAM", "PAD", "ISIC", "None"], type="array"),
         "dataset_info": Param(default=0, type="string"),
         "diff_class": Param(default="default_class", type="string"),
+        "base_model_name": Param(default="diffusion_model", type="string", section="Diffusion tuning options"),
+        "base_diff_class": Param(default="default_class", type="string", section="Diffusion tuning options"),
         "hyperparams": Param(default=return_params_template(), type="object", section="Diffusion training options"),
         "epochs": Param(default=100, type="integer", section="Diffusion training options"),
         "batch_size": Param(default=16, type="integer", section="Diffusion training options"),
@@ -198,8 +212,8 @@ IfTrain = ShortCircuitOperator(
     dag=dag
 )
 
-SampleDiffusion = PythonOperator(
-    task_id="sample_diffusion_model",
+SampleDiffusionTrain = PythonOperator(
+    task_id="sample_diffusion_train",
     python_callable=Tasks._sample_imgs,
     dag=dag,
     trigger_rule=TriggerRule.ALL_DONE,
@@ -211,6 +225,20 @@ SampleDiffusion = PythonOperator(
     }
 )
 
+SampleDiffusionTune = PythonOperator(
+    task_id="sample_diffusion_tune",
+    python_callable=Tasks._sample_imgs,
+    dag=dag,
+    trigger_rule=TriggerRule.ALL_DONE,
+    op_kwargs={
+        "model_name": "{{ params.model_name }}",
+        "num_samples": "{{ params.num_samples }}",
+        "diff_class": "{{ params.diff_class }}",
+        "hyperparams": "{{ params.hyperparams }}"
+    }
+)
+
+
 IfFineTune = ShortCircuitOperator(
     task_id="if_fine_tune",
     python_callable=Tasks.if_run,
@@ -221,9 +249,19 @@ IfFineTune = ShortCircuitOperator(
 FineTune = PythonOperator(
     task_id="fine_tune",
     python_callable=Tasks._fine_tune,
-    dag=dag
+    dag=dag,
+    op_kwargs={
+        "base_model_name": "{{ params.base_model_name }}",
+        "base_diff_class": "{{ params.base_diff_class }}",
+        "dataset_comb": "{{ params.dataset_combination }}",
+        "dataset_info": "{{ params.dataset_info }}",
+        "target_diff_class": "{{ params.diff_class }}",
+        "final_model_name": "{{ params.model_name }}",
+        "epochs": "{{ params.epochs }}",
+        "batch_size": "{{ params.batch_size }}"
+    }
 )
 
-IfTrain >> DiffuseModel >> SampleDiffusion
+IfTrain >> DiffuseModel >> SampleDiffusionTrain
 
-IfFineTune >> FineTune
+IfFineTune >> FineTune >> SampleDiffusionTune

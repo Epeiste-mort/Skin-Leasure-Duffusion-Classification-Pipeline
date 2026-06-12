@@ -114,6 +114,7 @@ class Tasks:
                 print(f"Model {model_name}__{target_class} is defined and moved to device {StaticCFG.DEVICE}...")
             
             train_test__model(
+                id,
                 model, 
                 dataloaders, 
                 hyperparams=hyperparams, 
